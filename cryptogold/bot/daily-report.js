@@ -302,7 +302,8 @@ function runSignals_() {
  *   DC  Bitcoin Donchian: 4h close beyond the 20-bar channel, stop 2 ATR, trail 3 ATR, exit on 10-bar opposite break
  * Every order has a stop loss at the broker. Daily loss limit closes everything for the day.
  * ===================================================================================== */
-var BOT_DEF_ = { on: false, risk: 0.5, dailyLoss: 3, lb: true, pb: true, dc: true };
+/* minLotCap > 0: when the risk % gives less than the minimum lot, trade the minimum lot anyway if its loss at the stop is <= minLotCap (account money) */
+var BOT_DEF_ = { on: false, risk: 0.5, dailyLoss: 3, lb: true, pb: true, dc: true, minLotCap: 0, maxOpen: 3 };
 var BOT_NAMES_ = { LB: 'Gold London breakout', PB: 'Gold trend pullback', DC: 'Bitcoin trend (Donchian)' };
 function botP_() { return PropertiesService.getScriptProperties(); }
 function botGet_(k, d) { try { var v = botP_().getProperty('bot:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
@@ -353,12 +354,12 @@ function botSymbols_() {
   [s.gold, s.btc].forEach(function (x) { if (x) { s.spec[x] = meta_('get', '/symbols/' + encodeURIComponent(x) + '/specification'); } });
   botSet_('sym', s); return s;
 }
-function lots_(spec, riskMoney, dist, px) {
+function lots_(spec, riskMoney, dist, px, cap) {
   var cs = spec.contractSize || 1, step = spec.volumeStep || 0.01, mn = spec.minVolume || 0.01, mx = spec.maxVolume || 100;
   var perLot = px && px.lossTickValue && spec.tickSize ? dist / spec.tickSize * px.lossTickValue : dist * cs * ((px && px.accountCurrencyExchangeRate) || 1);
   if (!(perLot > 0)) { return 0; }
   var v = Math.floor(riskMoney / perLot / step) * step;
-  if (v < mn) { if (mn * perLot > riskMoney * 1.5) { return 0; } v = mn; }
+  if (v < mn) { if (mn * perLot > Math.max(riskMoney * 1.5, cap || 0)) { return 0; } v = mn; }
   return +Math.min(v, mx).toFixed(Math.max(0, Math.round(-Math.log(step) / Math.LN10)));
 }
 function rnd_(spec, p) { var d = spec.digits === undefined ? 2 : spec.digits; return +p.toFixed(d); }
@@ -399,7 +400,8 @@ function runTrader_() {
       day.halted = true; botSet_('day', day);
       botLog_('⛔ Daily loss limit (' + set.dailyLoss + '%) reached: all bot trades closed, paused until tomorrow', true);
     }
-    var canOpen = set.on && !day.halted;
+    var openNow = positions.concat(orders).filter(function (x) { return /^CG-/.test(x.comment || ''); }).length;
+    var canOpen = set.on && !day.halted && openNow < Math.max(1, set.maxOpen || 3);
     var sym = botSymbols_(), risk = acc.balance * Math.min(Math.max(set.risk, 0.1), 3) / 100;
 
     /* ---- LB: gold London breakout ---- */
@@ -419,7 +421,7 @@ function runTrader_() {
           if (rg < atrD * 0.15 || rg > atrD * 0.8) { botLog_('Gold breakout: Asian range ' + rg.toFixed(2) + ' outside the allowed size, no trade today'); }
           else {
             var dir = (last - lo) > (hi - last) ? 1 : -1, entry = dir > 0 ? hi : lo, sl = dir > 0 ? lo : hi, tp = entry + dir * 1.5 * rg;
-            var spread = px.ask - px.bid, vol = lots_(spec, risk, rg + spread, px);
+            var spread = px.ask - px.bid, vol = lots_(spec, risk, rg + spread, px, set.minLotCap);
             if ((dir > 0 && px.ask >= entry) || (dir < 0 && px.bid <= entry)) { botLog_('Gold breakout: price already beyond the range, no trade today'); }
             else if (!vol) { botLog_('Gold breakout: balance too small for the minimum lot'); }
             else {
@@ -446,7 +448,7 @@ function runTrader_() {
           if (dn && b.h >= e20[i] && b.c < e20[i] && b.c < b.o) { d2 = -1; stop = Math.max(bHH_(E, 5, i), b.c + AT[i]); }
           if (d2) {
             var spec2 = sym.spec[sym.gold], q = meta_('get', '/symbols/' + encodeURIComponent(sym.gold) + '/current-price'), en = d2 > 0 ? q.ask : q.bid;
-            var dist = Math.abs(en - stop), v2 = lots_(spec2, risk, dist, q);
+            var dist = Math.abs(en - stop), v2 = lots_(spec2, risk, dist, q, set.minLotCap);
             if (dist > 0 && v2 && ((d2 > 0 && stop < en) || (d2 < 0 && stop > en))) {
               var r2 = trade_({ actionType: d2 > 0 ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL', symbol: sym.gold, volume: v2, stopLoss: rnd_(spec2, stop), takeProfit: rnd_(spec2, en + d2 * 3 * dist), comment: 'CG-PB' });
               s2.pos = r2.positionId || r2.orderId;
@@ -475,7 +477,7 @@ function runTrader_() {
           if (canOpen && set.dc && !dcPos.length) {
             var d3 = cb.c > bHH_(C, 20, k - 1) ? 1 : cb.c < bLL_(C, 20, k - 1) ? -1 : 0;
             if (d3) {
-              var q3 = meta_('get', '/symbols/' + encodeURIComponent(sym.btc) + '/current-price'), en3 = d3 > 0 ? q3.ask : q3.bid, st3 = en3 - d3 * 2 * A3[k], v3 = lots_(spec3, risk, 2 * A3[k], q3);
+              var q3 = meta_('get', '/symbols/' + encodeURIComponent(sym.btc) + '/current-price'), en3 = d3 > 0 ? q3.ask : q3.bid, st3 = en3 - d3 * 2 * A3[k], v3 = lots_(spec3, risk, 2 * A3[k], q3, set.minLotCap);
               if (v3) {
                 var r3 = trade_({ actionType: d3 > 0 ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL', symbol: sym.btc, volume: v3, stopLoss: rnd_(spec3, st3), comment: 'CG-DC' });
                 s3.pos = r3.positionId || r3.orderId;
@@ -502,7 +504,9 @@ function botPost_(b) {
     var s = botSettings_(), n = b.settings;
     if (n.on !== undefined) { s.on = !!n.on; botLog_(s.on ? '▶️ Bot turned ON' : '⏸ Bot turned OFF'); }
     if (n.risk !== undefined) { s.risk = Math.min(Math.max(+n.risk || 0.5, 0.1), 3); }
-    if (n.dailyLoss !== undefined) { s.dailyLoss = Math.min(Math.max(+n.dailyLoss || 3, 1), 10); }
+    if (n.dailyLoss !== undefined) { s.dailyLoss = Math.min(Math.max(+n.dailyLoss || 3, 1), 60); }
+    if (n.minLotCap !== undefined) { s.minLotCap = Math.min(Math.max(+n.minLotCap || 0, 0), 100000); }
+    if (n.maxOpen !== undefined) { s.maxOpen = Math.min(Math.max(Math.round(+n.maxOpen) || 1, 1), 3); }
     ['lb', 'pb', 'dc'].forEach(function (k) { if (n[k] !== undefined) { s[k] = !!n[k]; } });
     botSet_('settings', s);
   }
