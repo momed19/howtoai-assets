@@ -50,6 +50,7 @@ function dailyReport() { runSession_(null, false); }
 function testReport() { runSession_(null, true); }
 function setupTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('signalsTick').timeBased().everyMinutes(15).create();
   for (var k in SESSIONS) { var s = SESSIONS[k]; ScriptApp.newTrigger('dailyReport').timeBased().everyDays(1).atHour(s.hour).nearMinute(0).inTimezone(s.tz).create(); }
   Logger.log('Reports scheduled: Asia 9:00 Tokyo, London 8:00 London, New York 9:00 New York (weekdays), crypto weekend 10:00 UTC (Sat-Sun)');
 }
@@ -76,6 +77,7 @@ function publishReport_(draft, k) {
   blogger_('patch', '/posts/' + post.id, { title: r.title });
   if (!draft) { blogger_('post', '/posts/' + post.id + '/publish'); props.setProperty('last-' + k, today); }
   Logger.log((draft ? 'Draft created: ' : 'Published: ') + r.title);
+  if (!draft) { try { var live = blogger_('get', '/posts/' + post.id + '?fields=url'); notifyReport_(r.title, live.url); } catch (e) { Logger.log('push: ' + e); } }
 }
 
 /* ---------- data ---------- */
@@ -91,7 +93,7 @@ function getJSON_(url) {
 }
 function binance_(sym, tf, n) {
   var k = getJSON_(CFG.BINANCE + '/klines?symbol=' + sym + '&interval=' + tf + '&limit=' + (n || 300));
-  return (k || []).map(function (x) { return { t: x[0] / 1000, o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] }; });
+  return (k || []).map(function (x) { return { t: x[0] / 1000, o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5], b: +x[9] }; });
 }
 function yahoo_(sym, interval, range) {
   var j = getJSON_('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=' + interval + '&range=' + range);
@@ -222,4 +224,69 @@ function buildReport_(k) {
   h += '<div class="warn"><p><strong>Risk warning:</strong> this report is generated automatically from public market data at the time of publication and is for information and education only. It is not financial advice. Prices move quickly; always use a stop loss and only risk money you can afford to lose.</p></div>\n';
   h += '<h2>FAQ</h2>\n<details><summary>When is this report published?</summary><p>At every major market open on weekdays: the Asian session (9:00 Tokyo time), the London session (8:00 London time) and the New York session (9:00 New York time), plus a crypto report at 10:00 UTC on weekends.</p></details>\n<details><summary>Where does the data come from?</summary><p>Crypto prices come from Binance public market data, trending coins from CoinGecko, and gold and index prices from public market feeds.</p></details>\n';
   return { title: title, html: h };
+}
+
+/* ================= app alerts: device registration and Liquidity Flow signals (every 15 minutes) ================= */
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+/** app → server: { token, subs: { markets: [...], tfs: [...], reports: bool } } */
+function handlePost_(e) {
+  try {
+    var b = JSON.parse(e.postData.contents), props = PropertiesService.getScriptProperties();
+    if (!b.token || !/^Expo(nent)?PushToken\[/.test(b.token)) { return out_({ ok: false }); }
+    var s = b.subs || {}, has = (s.markets && s.markets.length && s.tfs && s.tfs.length) || s.reports;
+    if (has) { props.setProperty('u:' + b.token, JSON.stringify({ m: (s.markets || []).slice(0, 12), t: (s.tfs || []).slice(0, 3), r: !!s.reports, at: Date.now() })); }
+    else { props.deleteProperty('u:' + b.token); }
+    return out_({ ok: true });
+  } catch (err) { return out_({ ok: false }); }
+}
+function users_() {
+  var all = PropertiesService.getScriptProperties().getProperties(), u = [];
+  Object.keys(all).forEach(function (k) { if (k.indexOf('u:') === 0) { try { var x = JSON.parse(all[k]); x.token = k.slice(2); u.push(x); } catch (e) { /* skip */ } } });
+  return u;
+}
+function sendPush_(msgs) {
+  for (var i = 0; i < msgs.length; i += 100) {
+    var res = UrlFetchApp.fetch('https://exp.host/--/api/v2/push/send', { method: 'post', contentType: 'application/json', payload: JSON.stringify(msgs.slice(i, i + 100)), muteHttpExceptions: true });
+    try { /* forget devices that uninstalled the app */
+      var d = JSON.parse(res.getContentText()).data || [], props = PropertiesService.getScriptProperties();
+      d.forEach(function (x, j) { if (x.status === 'error' && x.details && x.details.error === 'DeviceNotRegistered') { props.deleteProperty('u:' + msgs[i + j].to); } });
+    } catch (e) { /* ignore */ }
+  }
+}
+function notifyReport_(title, url) {
+  var msgs = users_().filter(function (u) { return u.r; }).map(function (u) { return { to: u.token, title: '📰 New report', body: title, data: { url: url }, sound: 'default', channelId: 'signals' }; });
+  if (msgs.length) { sendPush_(msgs); }
+}
+/** the same rule as the website's Liquidity Flow: a volume spike pushing aggressive buying or selling in the trend's direction */
+function liqSignal_(c) {
+  var n = c.length; if (n < 40) { return null; }
+  var vol = c.map(function (x) { return x.v; }), delta = c.map(function (x) { return x.b - (x.v - x.b); });
+  var dE = ema_(delta, 9), cl = c.map(function (x) { return x.c; }), e20 = ema_(cl, 20), R = rsi_(cl, 14), i = n - 2; /* last closed candle */
+  var avg = 0; for (var k = i - 20; k < i; k++) { avg += vol[k] / 20; }
+  var spike = vol[i] > avg * 1.6, x = c[i];
+  if (spike && delta[i] > 0 && x.c > x.o && dE[i] > 0 && (dE[i - 1] <= 0 || x.c > e20[i]) && R[i] < 72) { return { side: 'BUY', t: x.t, p: x.c, f: vol[i] / avg }; }
+  if (spike && delta[i] < 0 && x.c < x.o && dE[i] < 0 && (dE[i - 1] >= 0 || x.c < e20[i]) && R[i] > 28) { return { side: 'SELL', t: x.t, p: x.c, f: vol[i] / avg }; }
+  return null;
+}
+var NAMES_ = { BTCUSDT: 'Bitcoin', ETHUSDT: 'Ethereum', PAXGUSDT: 'Gold', SOLUSDT: 'Solana', XRPUSDT: 'XRP', BNBUSDT: 'BNB', DOGEUSDT: 'Dogecoin' };
+function runSignals_() {
+  var lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) { return; }
+  try {
+    var users = users_(); if (!users.length) { return; }
+    var props = PropertiesService.getScriptProperties(), pairs = {}, msgs = [];
+    users.forEach(function (u) { (u.m || []).forEach(function (m) { (u.t || []).forEach(function (tf) { pairs[m + '|' + tf] = 1; }); }); });
+    Object.keys(pairs).forEach(function (key) {
+      var p = key.split('|'), m = p[0], tf = p[1];
+      if (!/^[A-Z0-9]{2,15}USDT$/.test(m) || !/^(15m|1h|4h)$/.test(tf)) { return; }
+      var sig = liqSignal_(binance_(m, tf, 80)); if (!sig) { return; }
+      var seen = props.getProperty('s:' + key); if (seen && +seen >= sig.t) { return; }
+      props.setProperty('s:' + key, String(sig.t));
+      var name = NAMES_[m] || m.replace('USDT', '');
+      users.forEach(function (u) {
+        if ((u.m || []).indexOf(m) < 0 || (u.t || []).indexOf(tf) < 0) { return; }
+        msgs.push({ to: u.token, title: (sig.side === 'BUY' ? '🟢 BUY signal · ' : '🔴 SELL signal · ') + name + ' ' + tf, body: 'Liquidity ' + (sig.side === 'BUY' ? 'entering, buyers in control' : 'leaving, sellers in control') + ' at ' + fp_(sig.p) + ' (volume ×' + sig.f.toFixed(1) + '). Not financial advice.', data: { s: m }, sound: 'default', channelId: 'signals', priority: 'high' });
+      });
+    });
+    if (msgs.length) { sendPush_(msgs); }
+  } finally { lock.releaseLock(); }
 }
