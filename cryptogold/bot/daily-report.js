@@ -21,14 +21,39 @@ var CFG = {
   BINANCE: 'https://data-api.binance.vision/api/v3'
 };
 
-/* ---------- entry points ---------- */
-function dailyReport() { publishReport_(false); }
-function testReport() { publishReport_(true); }
-function setupDailyTrigger() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'dailyReport') { ScriptApp.deleteTrigger(t); } });
-  ScriptApp.newTrigger('dailyReport').timeBased().everyDays(1).atHour(CFG.HOUR_UTC).inTimezone('Etc/UTC').create();
-  Logger.log('Daily report scheduled at ' + CFG.HOUR_UTC + ':00 UTC');
+/* ---------- trading sessions: each report is published at a market open, in that market's own time zone (summer time handled) ---------- */
+var SESSIONS = {
+  asia: { name: 'Asian Session', tz: 'Asia/Tokyo', hour: 9, weekdays: true, label: 'Asian session open',
+    intro: 'Tokyo, Hong Kong and Shanghai are opening', markets: [['^N225', 'Nikkei 225'], ['^HSI', 'Hang Seng'], ['000001.SS', 'Shanghai Composite'], ['JPY=X', 'USD/JPY'], ['AUDUSD=X', 'AUD/USD']] },
+  london: { name: 'London Session', tz: 'Europe/London', hour: 8, weekdays: true, label: 'London and European session open',
+    intro: 'London, Frankfurt and Paris are opening', markets: [['^FTSE', 'FTSE 100'], ['^GDAXI', 'DAX'], ['^FCHI', 'CAC 40'], ['EURUSD=X', 'EUR/USD'], ['GBPUSD=X', 'GBP/USD']] },
+  newyork: { name: 'New York Session', tz: 'America/New_York', hour: 9, weekdays: true, label: 'New York session open (Wall Street opens at 9:30 ET)',
+    intro: 'Wall Street opens in 30 minutes', markets: [['ES=F', 'S&P 500 futures'], ['NQ=F', 'Nasdaq 100 futures'], ['YM=F', 'Dow futures'], ['DX-Y.NYB', 'US Dollar Index'], ['^TNX', 'US 10-year yield'], ['CL=F', 'WTI crude oil']] },
+  weekend: { name: 'Weekend', tz: 'Etc/UTC', hour: 10, weekdays: false, label: 'weekend crypto session',
+    intro: 'stock and gold markets are closed but crypto trades 24/7', markets: [] }
+};
+function sessionNow_() {
+  var now = new Date();
+  for (var k in SESSIONS) {
+    var s = SESSIONS[k], h = +Utilities.formatDate(now, s.tz, 'H'), dow = +Utilities.formatDate(now, s.tz, 'u');
+    if (h === s.hour && (s.weekdays ? dow <= 5 : dow >= 6)) { return k; }
+  }
+  return null;
 }
+function runSession_(forced, draft) {
+  var k = forced || sessionNow_();
+  if (!k && draft) { var dow = +Utilities.formatDate(new Date(), 'Etc/UTC', 'u'), h = +Utilities.formatDate(new Date(), 'Etc/UTC', 'H'); k = dow >= 6 ? 'weekend' : h < 7 ? 'asia' : h < 13 ? 'london' : 'newyork'; }
+  if (!k) { Logger.log('No session opens at this hour: nothing to publish'); return; }
+  publishReport_(draft, k);
+}
+function dailyReport() { runSession_(null, false); }
+function testReport() { runSession_(null, true); }
+function setupTriggers_() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  for (var k in SESSIONS) { var s = SESSIONS[k]; ScriptApp.newTrigger('dailyReport').timeBased().everyDays(1).atHour(s.hour).nearMinute(0).inTimezone(s.tz).create(); }
+  Logger.log('Reports scheduled: Asia 9:00 Tokyo, London 8:00 London, New York 9:00 New York (weekdays), crypto weekend 10:00 UTC (Sat-Sun)');
+}
+function setupDailyTrigger() { setupTriggers_(); }
 
 /* Blogger REST API with the script's own authorization (scopes are listed in appsscript.json) */
 function blogger_(method, path, body) {
@@ -41,15 +66,15 @@ function blogger_(method, path, body) {
   return JSON.parse(res.getContentText() || '{}');
 }
 
-function publishReport_(draft) {
+function publishReport_(draft, k) {
   var today = Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd');
   var props = PropertiesService.getScriptProperties();
-  if (!draft && props.getProperty('last') === today) { Logger.log('Already published today'); return; }
-  var r = buildReport_();
-  var slugTitle = 'crypto gold market report ' + Utilities.formatDate(new Date(), 'Etc/UTC', 'MMMM d yyyy').toLowerCase();
+  if (!draft && props.getProperty('last-' + k) === today) { Logger.log('Already published this session today'); return; }
+  var r = buildReport_(k);
+  var slugTitle = 'crypto gold ' + SESSIONS[k].name.toLowerCase() + ' report ' + Utilities.formatDate(new Date(), 'Etc/UTC', 'MMMM d yyyy').toLowerCase();
   var post = blogger_('post', '/posts?isDraft=true', { title: slugTitle, content: r.html, labels: CFG.LABELS });
   blogger_('patch', '/posts/' + post.id, { title: r.title });
-  if (!draft) { blogger_('post', '/posts/' + post.id + '/publish'); props.setProperty('last', today); }
+  if (!draft) { blogger_('post', '/posts/' + post.id + '/publish'); props.setProperty('last-' + k, today); }
   Logger.log((draft ? 'Draft created: ' : 'Published: ') + r.title);
 }
 
@@ -128,7 +153,8 @@ function asset_(name, sym, c1h, c4h, c1d, seed) {
   var mom = 'On the 4-hour chart, RSI(14) is at ' + r.toFixed(1) + (r > 70 ? ', in overbought territory, which often slows rallies' : r < 30 ? ', in oversold territory, where sellers often run out of steam' : ', a neutral reading') + ', and SuperTrend (10, 3) is ' + (st.dir > 0 ? 'green below price at ' : 'red above price at ') + fp_(st.line) + (st.dir > 0 ? ', acting as trailing support.' : ', acting as overhead resistance.');
   var bull = r1 ? 'A 4-hour close above ' + fp_(r1) + ' would open the way toward ' + (lv.res[1] ? fp_(lv.res[1]) : fp_(r1 + 2 * lv.atr)) + '.' : 'Price is near the top of its recent range; a fresh high would confirm momentum.';
   var bear = s1 ? 'A break below ' + fp_(s1) + ' would expose ' + (lv.sup[1] ? fp_(lv.sup[1]) : fp_(s1 - 2 * lv.atr)) + '.' : 'There is little nearby support below; a pullback could be fast.';
-  return { name: name, sym: sym, px: px, d24: d24, word: word, tH: tH, t4: t4, tD: tD, rsi: r, lv: lv, html:
+  var d8 = c1h.length > 8 ? (px - c1h[c1h.length - 9].c) / c1h[c1h.length - 9].c * 100 : null;
+  return { name: name, sym: sym, px: px, d24: d24, d8: d8, word: word, tH: tH, t4: t4, tD: tD, rsi: r, lv: lv, html:
     '<p>' + open + ' ' + tr + '</p>\n<p>' + mom + '</p>\n' +
     '<div data-cg="chart" data-s="' + sym + '" data-tf="4h"></div>\n' +
     '<figure class="cg-fig"><img src="' + esc_(spark_(c1h, name + ' — last 48 hours')) + '" alt="' + esc_(name) + ' price chart, last 48 hours" width="800" height="360" loading="lazy"/><figcaption>' + esc_(name) + ': hourly closing prices over the last 48 hours.</figcaption></figure>\n' +
@@ -140,11 +166,13 @@ function asset_(name, sym, c1h, c4h, c1d, seed) {
 }
 
 /* ---------- the report ---------- */
-function buildReport_() {
-  var now = new Date(), day = Utilities.formatDate(now, 'Etc/UTC', 'MMMM d, yyyy'), seed = Math.floor(now.getTime() / 864e5);
+function buildReport_(k) {
+  var S = SESSIONS[k || 'london'];
+  var now = new Date(), day = Utilities.formatDate(now, 'Etc/UTC', 'MMMM d, yyyy'), seed = Math.floor(now.getTime() / 864e5) + Object.keys(SESSIONS).indexOf(k) * 7;
   var btc = asset_('Bitcoin', 'BTCUSDT', binance_('BTCUSDT', '1h', 300), binance_('BTCUSDT', '4h', 300), binance_('BTCUSDT', '1d', 300), seed);
   var eth = asset_('Ethereum', 'ETHUSDT', binance_('ETHUSDT', '1h', 300), binance_('ETHUSDT', '4h', 300), binance_('ETHUSDT', '1d', 300), seed + 1);
   var g1 = yahoo_('GC=F', '60m', '1mo'), gd = yahoo_('GC=F', '1d', '1y'), gold;
+  if (k === 'weekend') { g1 = { c: [] }; }
   if (g1.c.length > 80 && gd.c.length > 60) {
     var spot = getJSON_('https://api.gold-api.com/price/XAU');
     gold = asset_('Gold', 'XAUUSDT', g1.c, group_(g1.c, 4), gd.c, seed + 2);
@@ -162,20 +190,21 @@ function buildReport_() {
   });
 
   /* market open: indices, dollar and yields */
-  var mk = [['^GSPC', 'S&P 500'], ['^IXIC', 'Nasdaq'], ['^DJI', 'Dow Jones'], ['DX-Y.NYB', 'US Dollar Index'], ['^TNX', 'US 10-year yield'], ['CL=F', 'WTI crude oil']].map(function (q) {
+  var mk = S.markets.map(function (q) {
     var y = yahoo_(q[0], '1d', '5d'); if (!y.meta || !y.c.length) { return null; }
     var last = y.c[y.c.length - 1].c, prev = y.c.length > 1 ? y.c[y.c.length - 2].c : last; return { n: q[1], v: last, d: (last - prev) / prev * 100 };
   }).filter(Boolean);
 
   var mood = btc.word === 'bullish' && eth.word !== 'bearish' ? 'risk-on' : btc.word === 'bearish' ? 'cautious' : 'mixed';
-  var title = 'Crypto & Gold Market Report Today (' + day + '): Bitcoin, Ethereum, Gold Levels and Trending Coins';
+  var title = k === 'weekend' ? 'Crypto Weekend Report (' + day + '): Bitcoin, Ethereum Levels and Trending Coins' : S.name + ' Open (' + day + '): Bitcoin, Gold and Crypto Analysis Today';
+  var moved = function (a) { return a.d8 != null ? ', ' + pc_(a.d8) + ' since the previous session' : ''; };
   var h = '';
-  h += '<p>Here is today\'s market-open report for ' + day + ': where Bitcoin, Ethereum and gold are trading, the trend on every timeframe, the key support and resistance levels, and the trending coins to watch. The mood this morning is <strong>' + mood + '</strong>.</p>\n';
+  h += '<p>' + S.intro.charAt(0).toUpperCase() + S.intro.slice(1) + '. Here is our ' + S.label + ' report for ' + day + ': where Bitcoin, Ethereum and gold are trading, the trend on every timeframe, the key support and resistance levels, and the trending coins to watch. The mood this morning is <strong>' + mood + '</strong>.</p>\n';
   h += '<p class="ha-upd-line"><em>Published ' + day + ', ' + Utilities.formatDate(now, 'Etc/UTC', 'HH:mm') + ' UTC · updated automatically from live market data</em></p>\n';
   h += '<figure><img src="' + CFG.COVER + '" alt="Crypto and gold market report today" title="Crypto and gold market report today" width="1200" height="675"/></figure>\n';
-  h += '<div class="note"><p><strong>In short:</strong></p><ul><li>Bitcoin ' + fp_(btc.px) + ' (' + pc_(btc.d24) + '), trend ' + btc.word + '.</li><li>Ethereum ' + fp_(eth.px) + ' (' + pc_(eth.d24) + '), trend ' + eth.word + '.</li><li>Gold ' + fp_(gold.px) + ' (' + pc_(gold.d24) + '), trend ' + gold.word + '.</li></ul></div>\n';
+  h += '<div class="note"><p><strong>In short:</strong></p><ul><li>Bitcoin ' + fp_(btc.px) + ' (' + pc_(btc.d24) + ' in 24h' + moved(btc) + '), trend ' + btc.word + '.</li><li>Ethereum ' + fp_(eth.px) + ' (' + pc_(eth.d24) + ' in 24h' + moved(eth) + '), trend ' + eth.word + '.</li><li>Gold ' + fp_(gold.px) + ' (' + pc_(gold.d24) + ' in 24h' + moved(gold) + '), trend ' + gold.word + '.</li></ul></div>\n';
   if (mk.length) {
-    h += '<h2>Market open snapshot</h2>\n<p>Before the trading day starts, here is how traditional markets closed in their last session. A stronger dollar and higher yields often weigh on gold and crypto; a firm stock market usually supports risk appetite.</p>\n';
+    h += '<h2>' + S.name + ' snapshot</h2>\n<p>As ' + S.intro + ', here is where the key markets of this session stand. A stronger dollar and higher yields often weigh on gold and crypto; a firm stock market usually supports risk appetite.</p>\n';
     h += '<table><thead><tr><th>Market</th><th>Last</th><th>Change</th></tr></thead><tbody>' + mk.map(function (x) { return '<tr><td>' + x.n + '</td><td>' + (x.n.indexOf('yield') > -1 ? x.v.toFixed(2) + '%' : Number(x.v).toLocaleString('en-US', { maximumFractionDigits: 2 })) + '</td><td>' + pc_(x.d) + '</td></tr>'; }).join('') + '</tbody></table>\n';
   }
   h += '<h2>Bitcoin price analysis today</h2>\n' + btc.html;
@@ -188,6 +217,6 @@ function buildReport_() {
   h += '<h2>What to watch today</h2>\n<ul><li>Bitcoin: ' + (btc.lv.res[0] ? fp_(btc.lv.res[0]) : 'the recent high') + ' above and ' + (btc.lv.sup[0] ? fp_(btc.lv.sup[0]) : 'the recent low') + ' below.</li><li>Gold: ' + (gold.lv.res[0] ? fp_(gold.lv.res[0]) : 'the recent high') + ' above and ' + (gold.lv.sup[0] ? fp_(gold.lv.sup[0]) : 'the recent low') + ' below.</li><li>US economic data and central-bank comments can move all three markets quickly; check the calendar before trading.</li></ul>\n';
   h += '<p>Follow every move live on our <a href="' + CFG.SITE + '/p/live-terminal.html">Live Terminal</a>, with SuperTrend, supply and demand zones and the analyst bots. New to trading? Start with our guide to <a href="' + CFG.SITE + '/2026/12/how-to-read-candlestick-charts.html">reading candlestick charts</a> and <a href="' + CFG.SITE + '/2026/12/risk-management-for-beginners.html">risk management</a>.</p>\n';
   h += '<div class="warn"><p><strong>Risk warning:</strong> this report is generated automatically from public market data at the time of publication and is for information and education only. It is not financial advice. Prices move quickly; always use a stop loss and only risk money you can afford to lose.</p></div>\n';
-  h += '<h2>FAQ</h2>\n<details><summary>When is this report published?</summary><p>Every day at ' + CFG.HOUR_UTC + ':00 UTC, before the European market open.</p></details>\n<details><summary>Where does the data come from?</summary><p>Crypto prices come from Binance public market data, trending coins from CoinGecko, and gold and index prices from public market feeds.</p></details>\n';
+  h += '<h2>FAQ</h2>\n<details><summary>When is this report published?</summary><p>At every major market open on weekdays: the Asian session (9:00 Tokyo time), the London session (8:00 London time) and the New York session (9:00 New York time), plus a crypto report at 10:00 UTC on weekends.</p></details>\n<details><summary>Where does the data come from?</summary><p>Crypto prices come from Binance public market data, trending coins from CoinGecko, and gold and index prices from public market feeds.</p></details>\n';
   return { title: title, html: h };
 }
