@@ -246,6 +246,13 @@ html{overflow-x:hidden}body{overflow-x:clip;max-width:100%}
 /* v3.4: no price column, the chart uses the full width; the legend shows the live price */
 .cgc-legend{max-width:calc(100% - 16px)}
 .cgc-legend div:first-child b{font-size:12.5px}
+/* next-candle bias inside the timeframe table */
+.cg-mtf{grid-template-columns:repeat(7,minmax(0,1fr))}
+.cg-mtf-c .nx{display:flex;flex-direction:column;align-items:center;margin-top:4px;padding-top:4px;border-top:1px dashed var(--cg-line);font-style:normal;font-weight:700;font-size:11px;width:100%}
+.cg-mtf-c .nx small{font-weight:600;font-size:9.5px;color:var(--cg-mut)}
+.cg-mtf-c .nx.nx-off{color:var(--cg-mut)}
+@media(max-width:900px){.cg-mtf{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:420px){.cg-mtf{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style></head><body><div data-cg="terminal"></div><script>
 /* CryptoGold engine — core: helpers, market data (Binance spot + USD-M futures for gold, commodities and stocks), indicators */
 (function (w, d) {
@@ -471,7 +478,27 @@ html{overflow-x:hidden}body{overflow-x:clip;max-width:100%}
   I.trendRead = function (cs) {
     var cl = cs.map(function (c) { return c.close; }), n = cs.length - 1, st = I.supertrend(cs), e20 = I.ema(cl, 20), e50 = I.ema(cl, 50), r = I.rsi(cl)[n], s = I.structure(cs, 3).trend;
     var score = st.dir[n] + (e20[n] > e50[n] ? 1 : -1) + (cl[n] > e20[n] ? 1 : -1) + s;
-    return { score: score, dir: score >= 2 ? 1 : score <= -2 ? -1 : 0, st: st.dir[n], rsi: r, candle: cs[n].close >= cs[n].open ? 1 : -1, chg: (cl[n] - cs[Math.max(0, n - 1)].close) / cs[Math.max(0, n - 1)].close * 100 };
+    return { score: score, dir: score >= 2 ? 1 : score <= -2 ? -1 : 0, st: st.dir[n], rsi: r, candle: cs[n].close >= cs[n].open ? 1 : -1, chg: (cl[n] - cs[Math.max(0, n - 1)].close) / cs[Math.max(0, n - 1)].close * 100, next: I.nextBias(cs) };
+  };
+  /* Next-candle bias: momentum, EMA 9 slope, aggressive buying share, RSI 7 extremes and SuperTrend give a score;
+     the same rule is replayed on the past candles of this market and timeframe to show how often it was right */
+  I.nextBias = function (cs) {
+    var n = cs.length; if (n < 40) { return null; }
+    var cl = cs.map(function (c) { return c.close; }), e9 = I.ema(cl, 9), r7 = I.rsi(cl, 7), st = I.supertrend(cs).dir;
+    function sg(x) { return x > 0 ? 1 : x < 0 ? -1 : 0; }
+    function sc(i) {
+      var c = cs[i], flow = c.volume ? (c.buy / c.volume - 0.5) * 4 : 0;
+      return 0.6 * sg(cl[i] - cl[i - 1]) + 0.3 * sg(cl[i - 1] - cl[i - 2]) + sg(e9[i] - e9[i - 1]) + flow + (r7[i] > 80 ? -1.5 : r7[i] < 20 ? 1.5 : 0) + 0.5 * st[i];
+    }
+    var hits = 0, tot = 0, strongHits = 0, strongTot = 0;
+    for (var i = 20; i < n - 2; i++) {
+      var s = sc(i), p = sg(s), a = sg(cl[i + 1] - cl[i]); if (!p || !a) { continue; }
+      tot++; if (p === a) { hits++; }
+      if (Math.abs(s) >= 2) { strongTot++; if (p === a) { strongHits++; } }
+    }
+    var now = sc(n - 1), strong = Math.abs(now) >= 2;
+    var acc = strong && strongTot >= 15 ? strongHits / strongTot : tot ? hits / tot : 0.5;
+    return { dir: sg(now), strength: Math.min(1, Math.abs(now) / 3), acc: acc, tested: strong && strongTot >= 15 ? strongTot : tot };
   };
 })(window, document);
 /* CryptoGold engine — chart widget: candles, EMA 7/25/99, SuperTrend, SAR, structure (HH/HL/LH/LL), supply/demand zones, signals, panes */
@@ -494,7 +521,7 @@ html{overflow-x:hidden}body{overflow-x:clip;max-width:100%}
       autoSize: true,
       layout: { background: { color: 'transparent' }, textColor: T.text, fontFamily: 'Inter, system-ui, sans-serif', fontSize: 10 },
       /* a slim price column: short numbers (60,012 instead of 60,012.30) */
-      localization: { priceFormatter: function (p) { var a = Math.abs(p), d = a >= 1000 ? 0 : a >= 100 ? 1 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6; return a >= 1e6 ? (p / 1e6).toFixed(2) + 'M' : p.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); } },
+      localization: { priceFormatter: function (p) { if (!p) { return '0'; } var a = Math.abs(p), d = a >= 1000 ? 0 : a >= 100 ? 1 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6; return a >= 1e6 ? (p / 1e6).toFixed(2) + 'M' : p.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); } },
       grid: { vertLines: { color: T.grid }, horzLines: { color: T.grid } },
       rightPriceScale: { visible: opt.axis !== false, borderVisible: false, minimumWidth: 44, entireTextOnly: true },
       timeScale: { borderColor: T.line, timeVisible: true, secondsVisible: false, rightOffset: 5 },
@@ -826,8 +853,13 @@ html{overflow-x:hidden}body{overflow-x:clip;max-width:100%}
     return '<div class="cg-mtf">' + rows.map(function (x) {
       if (!x.r) { return '<div class="cg-mtf-c"><b>' + CG.TF_LABEL[x.tf] + '</b><span>—</span></div>'; }
       var r = x.r, cls = r.dir > 0 ? 'up' : r.dir < 0 ? 'dn' : 'fl';
-      return '<div class="cg-mtf-c ' + cls + '"><b>' + CG.TF_LABEL[x.tf] + '</b><span class="a">' + (r.dir > 0 ? '▲' : r.dir < 0 ? '▼' : '◆') + '</span><small>' + (r.dir > 0 ? 'Up' : r.dir < 0 ? 'Down' : 'Range') + '</small><i class="' + (r.candle > 0 ? 'cg-up' : 'cg-dn') + '">' + (r.candle > 0 ? 'green' : 'red') + ' candle</i><i>RSI ' + r.rsi.toFixed(0) + '</i></div>';
-    }).join('') + '</div>';
+      var nx = r.next, nxt = '';
+      if (nx) {
+        var ok = nx.acc >= 0.53, pc = Math.round(nx.acc * 100);
+        nxt = '<em class="nx ' + (!ok || !nx.dir ? 'nx-off' : nx.dir > 0 ? 'cg-up' : 'cg-dn') + '" title="Tested on the last ' + nx.tested + ' candles">Next: ' + (!nx.dir ? '◆ flat' : nx.dir > 0 ? '▲ up' : '▼ down') + '<small>' + (ok ? 'right ' + pc + '% before' : 'unreliable (' + pc + '%)') + '</small></em>';
+      }
+      return '<div class="cg-mtf-c ' + cls + '"><b>' + CG.TF_LABEL[x.tf] + '</b><span class="a">' + (r.dir > 0 ? '▲' : r.dir < 0 ? '▼' : '◆') + '</span><small>' + (r.dir > 0 ? 'Up' : r.dir < 0 ? 'Down' : 'Range') + '</small><i class="' + (r.candle > 0 ? 'cg-up' : 'cg-dn') + '">' + (r.candle > 0 ? 'green' : 'red') + ' candle</i><i>RSI ' + r.rsi.toFixed(0) + '</i>' + nxt + '</div>';
+    }).join('') + '</div><p class="cg-note">«Next» is the likely direction of the next candle on each timeframe, with how often the same rule was right on the last candles of this market. Above 50% is better than chance; nothing here is certain.</p>';
   }
 
   /* ---------- news (headlines through rss2json) ---------- */
@@ -885,7 +917,7 @@ html{overflow-x:hidden}body{overflow-x:clip;max-width:100%}
       '<div class="cg-t-tfs">' + tfBtns(tf) + '</div>' +
       '<div class="cg-t-ovs">' + [['ema', 'EMA'], ['st', 'SuperTrend'], ['zones', 'Zones'], ['struct', 'Tops & bottoms'], ['sig', 'Signals'], ['sar', 'SAR'], ['lvl', 'S/R'], ['vol', 'VOL'], ['rsi', 'RSI'], ['lf', 'Liquidity'], ['macd', 'MACD'], ['axis', 'Price axis']].map(function (o) { return '<button type="button" class="cg-chip' + (o[0] === 'sar' || o[0] === 'macd' ? '' : ' on') + '" data-o="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>' +
       '<div class="cg-t-grid"><div class="cg-card cg-t-chart"></div><aside class="cg-card cg-t-side"><div class="cg-tabs sm"><button type="button" class="on" data-t="ob">Order book</button><button type="button" data-t="tr">Trades</button></div><div class="cg-ob cg-mono"></div><div class="cg-trd cg-mono" hidden></div><div class="cg-imb"><i style="width:50%"></i></div><div class="cg-imbt cg-mono"><span class="cg-up">Bids 50%</span><span class="cg-dn">Asks 50%</span></div></aside></div>' +
-      '<section class="cg-card cg-t-mtf"><h3>Trend on every timeframe</h3><p class="cg-muted">SuperTrend, EMA 20/50, market structure and the last candle on each timeframe.</p><div class="cg-mtf-box"><div class="cg-skel sm"></div></div></section>' +
+      '<section class="cg-card cg-t-mtf"><h3>Trend on every timeframe</h3><p class="cg-muted">SuperTrend, EMA 20/50, market structure, the last candle and the likely next candle on each timeframe, from 1 minute to 1 week. Updates every minute.</p><div class="cg-mtf-box"><div class="cg-skel sm"></div></div></section>' +
       '<section class="cg-card cg-desk"><div class="cg-desk-h"><div><h3>Analyst bots</h3><p class="cg-muted">Four bots read the data, the candles, the news and the liquidity, then agree on a plan.</p></div><div class="cg-desk-f"><select class="cg-input sm" aria-label="Timeframe"><option value="5m">5m scalp</option><option value="15m" selected>15m</option><option value="1h">1H</option><option value="4h">4H swing</option><option value="1d">1D position</option></select><button type="button" class="cg-btn cg-run">⚡ Analyze now</button></div></div>' +
       '<div class="cg-bots">' +
       ['a|Atlas|Market data|#2563EB|<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>', 'b|Kira|Candles & trend|#D9A400|<rect x="4" y="7" width="4" height="10" rx="1"/><rect x="10" y="10" width="4" height="8" rx="1"/><rect x="16" y="5" width="4" height="9" rx="1"/><path d="M6 3v4M6 17v4M12 6v4M12 18v3M18 2v3M18 14v6"/>', 'c|Echo|News scanner|#0EA5E9|<path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M8 9h5M8 13h5"/>', 'd|Nova|Liquidity & strategy|#7B61FF|<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'].map(function (b) { var p = b.split('|'); return '<div class="cg-bot" data-b="' + p[0] + '" style="--c:' + p[3] + '"><div class="cg-bot-h"><span class="av"><svg viewBox="0 0 24 24">' + p[4] + '</svg></span><div><b>' + p[1] + '</b><small>' + p[2] + '</small></div><em>idle</em></div><div class="cg-bot-l"></div></div>'; }).join('') +
@@ -938,7 +970,10 @@ html{overflow-x:hidden}body{overflow-x:clip;max-width:100%}
           if (!$('.cg-trd', root).hidden) { $('.cg-trd', root).innerHTML = TR.join(''); }
         } else if (st.indexOf('@miniTicker') > -1) { head(dd); }
       }, setLive);
-      var rows = await mtf(m, ['5m', '15m', '1h', '4h', '1d', '1w']); if (my === m.s + tf) { $('.cg-mtf-box', root).innerHTML = mtfHtml(rows); }
+      var MT = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
+      var rows = await mtf(m, MT); if (my === m.s + tf) { $('.cg-mtf-box', root).innerHTML = mtfHtml(rows); }
+      /* refresh the trend table every minute so «Next» follows each new candle */
+      clearInterval(CG._mtfT); CG._mtfT = setInterval(function () { if (d.hidden || my !== m.s + tf) { return; } mtf(m, MT).then(function (r2) { if (my === m.s + tf) { $('.cg-mtf-box', root).innerHTML = mtfHtml(r2); } }); }, 60000);
       CG.news(m).then(function (list) { $('.cg-t-news .cg-news-box', root).innerHTML = newsHtml(list.slice(0, 6)); }).catch(function () { $('.cg-t-news .cg-news-box', root).innerHTML = '<p class="cg-muted">News unavailable right now.</p>'; });
     }
     function toast(mm, sg) {
