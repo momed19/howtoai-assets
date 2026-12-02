@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>CryptoGold Bot</title>
+<style>
+:root { --bg:#0B0E14; --card:#131823; --line:#1F2633; --ink:#EAECEF; --mut:#8A93A6; --gold:#F0B90B; --up:#16C784; --down:#EA3943; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+.wrap { max-width:560px; margin:0 auto; padding:14px 16px 40px; }
+h1 { font-size:20px; margin:6px 0 14px; } h1 b { color:var(--gold); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; margin-bottom:12px; }
+.row { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:5px 0; }
+.mut { color:var(--mut); font-size:13px; } .up { color:var(--up); } .down { color:var(--down); }
+.k { font-weight:700; }
+input[type=password] { width:100%; padding:12px; border-radius:12px; border:1px solid var(--line); background:#0F131C; color:var(--ink); font-size:18px; letter-spacing:3px; }
+button { border:0; border-radius:12px; padding:12px 14px; font-weight:800; font-size:15px; cursor:pointer; }
+.gold { background:var(--gold); color:#111; width:100%; margin-top:10px; }
+.ghost { background:transparent; border:1px solid var(--line); color:var(--ink); padding:6px 10px; font-size:12px; border-radius:8px; }
+.chips button { background:#0F131C; border:1px solid var(--line); color:var(--ink); padding:7px 12px; margin:0 6px 6px 0; border-radius:999px; font-size:13px; }
+.chips button.on { background:var(--gold); color:#111; border-color:var(--gold); }
+.sw { position:relative; width:48px; height:28px; flex:none; }
+.sw input { opacity:0; width:0; height:0; }
+.sw span { position:absolute; inset:0; background:#2A3142; border-radius:28px; transition:.2s; }
+.sw span:before { content:""; position:absolute; width:22px; height:22px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.2s; }
+.sw input:checked + span { background:var(--gold); } .sw input:checked + span:before { transform:translateX(20px); }
+.pos { border-top:1px solid var(--line); padding:9px 0; }
+.log { border-top:1px solid var(--line); padding:6px 0; font-size:13.5px; }
+.hide { display:none; } .warn { color:var(--down); font-weight:700; }
+.note { color:var(--mut); font-size:12px; text-align:center; margin-top:14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 Crypto<b>Gold</b> Bot</h1>
+
+  <div id="login" class="card">
+    <div class="k">Enter your PIN</div>
+    <div class="mut" style="margin:4px 0 10px">The BOT_PIN saved on your server.</div>
+    <input id="pin" type="password" autocomplete="current-password" placeholder="PIN">
+    <button class="gold" id="go">Open the bot</button>
+  </div>
+
+  <div id="panel" class="hide">
+    <div class="card">
+      <div class="row">
+        <div><div class="k" id="title">Bot</div><div class="mut" id="acct"></div></div>
+        <label class="sw"><input type="checkbox" id="on"><span></span></label>
+      </div>
+      <div id="halted" class="warn hide">Daily loss limit reached: paused until tomorrow.</div>
+    </div>
+    <div class="card">
+      <div class="row"><span class="mut">Balance</span><span class="k" id="bal">—</span></div>
+      <div class="row"><span class="mut">Equity</span><span class="k" id="eq">—</span></div>
+      <div class="row"><span class="mut">Today</span><span class="k" id="today">—</span></div>
+    </div>
+    <div class="card"><div class="k" id="ptitle">Open trades</div><div id="pos"></div><div id="ord"></div></div>
+    <div class="card">
+      <div class="k" style="margin-bottom:4px">Strategies</div>
+      <div id="strats"></div>
+      <div class="k" style="margin:12px 0 6px">Risk per trade</div><div class="chips" id="risk"></div>
+      <div class="k" style="margin:6px 0 6px">Daily loss limit</div><div class="chips" id="dl"></div>
+    </div>
+    <div class="card"><div class="k">Activity</div><div id="log"></div></div>
+    <button class="ghost" id="refresh" style="width:100%;padding:10px">↻ Refresh</button>
+    <button class="ghost" id="lock" style="width:100%;padding:10px;margin-top:8px">Lock</button>
+  </div>
+  <div class="note">Demo account first. Every trade has a stop loss. Not financial advice.</div>
+</div>
+<script>
+var API = 'https://script.google.com/macros/s/AKfycbwbitC3KQyAzOvTPHX-9JBskxUJ8B-EwpvCb8e4HxJ-nreNYN1LlUZydehGReA_eHDX/exec';
+var PIN = null, D = null, T = null;
+function $(id) { return document.getElementById(id); }
+function store(k, v) { try { if (v === null) { localStorage.removeItem(k); } else { localStorage.setItem(k, v); } } catch (e) {} }
+function read(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function money(x, c) { if (x === undefined || x === null) { return '—'; } return (x < 0 ? '-' : '') + Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (c ? ' ' + c : ''); }
+function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]; }); }
+function side(t) { return /BUY/.test(t || '') ? 'BUY' : 'SELL'; }
+function call(extra) {
+  var body = Object.assign({ bot: 'status', pin: PIN }, extra || {});
+  return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+}
+function load(extra) {
+  $('refresh').textContent = '… loading';
+  return call(extra).then(function (d) {
+    $('refresh').textContent = '↻ Refresh';
+    if (!d.ok && d.error === 'pin') { alert('Wrong PIN'); lock(); return; }
+    if (!d.ok && d.error) { alert('Error: ' + d.error); }
+    if (d.ok || d.settings) { D = d; render(); }
+  }).catch(function () { $('refresh').textContent = '↻ Refresh'; alert('No connection'); });
+}
+function set(s) { return load({ bot: 'set', settings: s }); }
+function render() {
+  var s = D.settings || {}, a = D.account || {}, day = D.day || {}, names = D.names || {};
+  var demo = /DEMO/i.test(a.type || '') || /Trial|Demo/i.test(a.server || '');
+  $('login').classList.add('hide'); $('panel').classList.remove('hide');
+  $('title').textContent = 'Bot · ' + (s.on ? (day.halted ? 'paused today' : 'running') : 'off');
+  $('acct').textContent = (a.server || '') + ' · ' + (a.login || '') + (demo ? ' · DEMO' : ' · ⚠️ REAL');
+  $('on').checked = !!s.on; $('halted').classList.toggle('hide', !day.halted);
+  $('bal').textContent = money(a.balance, a.currency); $('eq').textContent = money(a.equity, a.currency);
+  var p = (a.equity !== undefined && day.start) ? a.equity - day.start : null;
+  $('today').textContent = p === null ? '—' : (p >= 0 ? '+' : '') + money(p, a.currency); $('today').className = 'k ' + (p === null ? '' : p >= 0 ? 'up' : 'down');
+  var pos = D.positions || []; $('ptitle').textContent = 'Open trades (' + pos.length + ')';
+  $('pos').innerHTML = pos.length ? pos.map(function (x) {
+    var tag = /^CG-(\w\w)/.exec(x.comment || ''); tag = tag ? (names[tag[1]] || tag[1]) : 'Manual';
+    return '<div class="pos"><div class="row"><span class="k ' + (side(x.type) === 'BUY' ? 'up' : 'down') + '">' + side(x.type) + ' ' + esc(x.volume) + ' ' + esc(x.symbol) + '</span><span class="k ' + (x.profit >= 0 ? 'up' : 'down') + '">' + (x.profit >= 0 ? '+' : '') + money(x.profit) + '</span></div>' +
+      '<div class="mut">' + esc(tag) + ' · open ' + esc(x.open) + ' · SL ' + esc(x.sl || '—') + ' · TP ' + esc(x.tp || '—') + '</div>' +
+      '<button class="ghost" data-close="' + esc(x.id) + '" style="margin-top:6px">Close</button></div>';
+  }).join('') : '<div class="mut" style="padding-top:6px">No open trades.</div>';
+  $('ord').innerHTML = (D.orders || []).map(function (o) { return '<div class="mut" style="margin-top:6px">⏳ Pending ' + esc((o.type || '').replace('ORDER_TYPE_', '').replace('_', ' ')) + ' ' + esc(o.volume) + ' ' + esc(o.symbol) + ' at ' + esc(o.open) + ' · SL ' + esc(o.sl) + ' · TP ' + esc(o.tp) + '</div>'; }).join('');
+  var st = [['lb', names.LB || 'Gold London breakout', 'Short term · about 10 trades a month'], ['pb', names.PB || 'Gold trend pullback', 'Swing · target 3x the risk'], ['dc', names.DC || 'Bitcoin trend', 'Long term · trailing stop']];
+  $('strats').innerHTML = st.map(function (x) { return '<div class="row" style="border-top:1px solid var(--line);padding:8px 0"><div><div>' + esc(x[1]) + '</div><div class="mut">' + x[2] + '</div></div><label class="sw"><input type="checkbox" data-strat="' + x[0] + '"' + (s[x[0]] ? ' checked' : '') + '><span></span></label></div>'; }).join('');
+  $('risk').innerHTML = [0.25, 0.5, 1, 2].map(function (r) { return '<button data-risk="' + r + '" class="' + (s.risk === r ? 'on' : '') + '">' + r + '%</button>'; }).join('');
+  $('dl').innerHTML = [2, 3, 5].map(function (r) { return '<button data-dl="' + r + '" class="' + (s.dailyLoss === r ? 'on' : '') + '">' + r + '%</button>'; }).join('');
+  $('log').innerHTML = (D.log || []).length ? D.log.slice(0, 30).map(function (l) { return '<div class="log"><div class="mut" style="font-size:11px">' + new Date(l.t).toLocaleString() + '</div>' + esc(l.m) + '</div>'; }).join('') : '<div class="mut" style="padding-top:6px">Nothing yet. The bot checks the market every 5 minutes.</div>';
+}
+function lock() { PIN = null; store('cg-pin', null); clearInterval(T); $('panel').classList.add('hide'); $('login').classList.remove('hide'); }
+function open(p) { PIN = p; load().then(function () { if (PIN) { store('cg-pin', PIN); clearInterval(T); T = setInterval(load, 30000); } }); }
+$('go').onclick = function () { var p = $('pin').value.trim(); if (p.length >= 4) { open(p); } };
+$('pin').onkeydown = function (e) { if (e.key === 'Enter') { $('go').click(); } };
+$('on').onchange = function (e) { if (e.target.checked && !confirm('Start the bot? It will open and close trades automatically. Use a DEMO account.')) { e.target.checked = false; return; } set({ on: e.target.checked }); };
+$('refresh').onclick = function () { load(); }; $('lock').onclick = lock;
+document.addEventListener('click', function (e) {
+  var t = e.target, v;
+  if ((v = t.getAttribute('data-close'))) { if (confirm('Close this trade?')) { load({ bot: 'close', positionId: v }); } }
+  else if ((v = t.getAttribute('data-risk'))) { set({ risk: +v }); }
+  else if ((v = t.getAttribute('data-dl'))) { set({ dailyLoss: +v }); }
+});
+document.addEventListener('change', function (e) { var k = e.target.getAttribute('data-strat'); if (k) { var o = {}; o[k] = e.target.checked; set(o); } });
+var saved = read('cg-pin'); if (saved) { open(saved); }
+</script>
+</body>
+</html>
