@@ -316,10 +316,10 @@ function botLog_(msg, push) {
 
 /* ---------- MetaApi REST ---------- */
 function metaRegion_() {
-  var p = botP_(), r = p.getProperty('META_REGION'); if (r) { return r; }
+  var p = botP_(), key = 'region:' + p.getProperty('META_ACCOUNT'), r = p.getProperty(key); if (r) { return r; }
   var res = UrlFetchApp.fetch('https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT'), { headers: { 'auth-token': p.getProperty('META_TOKEN') }, muteHttpExceptions: true });
   var a = {}; try { a = JSON.parse(res.getContentText()); } catch (e) { /* */ }
-  r = a.region || 'new-york'; p.setProperty('META_REGION', r); return r;
+  r = a.region || 'new-york'; p.setProperty(key, r); return r;
 }
 function meta_(method, path, body, market) {
   var p = botP_(), host = 'https://' + (market ? 'mt-market-data-client-api-v1.' : 'mt-client-api-v1.') + metaRegion_() + '.agiliumtrade.ai';
@@ -346,16 +346,17 @@ function trade_(body) {
 
 /* ---------- symbols and sizes ---------- */
 function botSymbols_() {
-  var s = botGet_('sym', null); if (s && s.gold && s.btc) { return s; }
+  var acc = botP_().getProperty('META_ACCOUNT'), s = botGet_('sym', null); if (s && s.acc === acc && (s.gold || s.btc)) { return s; }
   var list = meta_('get', '/symbols') || [];
   function pick(re) { var m = list.filter(function (x) { return re.test(x); }); m.sort(function (a, b) { return a.length - b.length; }); return m[0]; }
-  s = { gold: pick(/^XAUUSD/), btc: pick(/^BTCUSD/) }; s.spec = {};
+  s = { acc: acc, gold: pick(/^XAUUSD/), btc: pick(/^BTCUSD(?!T)/) }; s.spec = {};
   [s.gold, s.btc].forEach(function (x) { if (x) { s.spec[x] = meta_('get', '/symbols/' + encodeURIComponent(x) + '/specification'); } });
   botSet_('sym', s); return s;
 }
-function lots_(spec, riskMoney, dist) {
+function lots_(spec, riskMoney, dist, px) {
   var cs = spec.contractSize || 1, step = spec.volumeStep || 0.01, mn = spec.minVolume || 0.01, mx = spec.maxVolume || 100;
-  var perLot = dist * cs; if (perLot <= 0) { return 0; }
+  var perLot = px && px.lossTickValue && spec.tickSize ? dist / spec.tickSize * px.lossTickValue : dist * cs * ((px && px.accountCurrencyExchangeRate) || 1);
+  if (!(perLot > 0)) { return 0; }
   var v = Math.floor(riskMoney / perLot / step) * step;
   if (v < mn) { if (mn * perLot > riskMoney * 1.5) { return 0; } v = mn; }
   return +Math.min(v, mx).toFixed(Math.max(0, Math.round(-Math.log(step) / Math.LN10)));
@@ -418,7 +419,7 @@ function runTrader_() {
           if (rg < atrD * 0.15 || rg > atrD * 0.8) { botLog_('Gold breakout: Asian range ' + rg.toFixed(2) + ' outside the allowed size, no trade today'); }
           else {
             var dir = (last - lo) > (hi - last) ? 1 : -1, entry = dir > 0 ? hi : lo, sl = dir > 0 ? lo : hi, tp = entry + dir * 1.5 * rg;
-            var spread = px.ask - px.bid, vol = lots_(spec, risk, rg + spread);
+            var spread = px.ask - px.bid, vol = lots_(spec, risk, rg + spread, px);
             if ((dir > 0 && px.ask >= entry) || (dir < 0 && px.bid <= entry)) { botLog_('Gold breakout: price already beyond the range, no trade today'); }
             else if (!vol) { botLog_('Gold breakout: balance too small for the minimum lot'); }
             else {
@@ -445,7 +446,7 @@ function runTrader_() {
           if (dn && b.h >= e20[i] && b.c < e20[i] && b.c < b.o) { d2 = -1; stop = Math.max(bHH_(E, 5, i), b.c + AT[i]); }
           if (d2) {
             var spec2 = sym.spec[sym.gold], q = meta_('get', '/symbols/' + encodeURIComponent(sym.gold) + '/current-price'), en = d2 > 0 ? q.ask : q.bid;
-            var dist = Math.abs(en - stop), v2 = lots_(spec2, risk, dist);
+            var dist = Math.abs(en - stop), v2 = lots_(spec2, risk, dist, q);
             if (dist > 0 && v2 && ((d2 > 0 && stop < en) || (d2 < 0 && stop > en))) {
               var r2 = trade_({ actionType: d2 > 0 ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL', symbol: sym.gold, volume: v2, stopLoss: rnd_(spec2, stop), takeProfit: rnd_(spec2, en + d2 * 3 * dist), comment: 'CG-PB' });
               s2.pos = r2.positionId || r2.orderId;
@@ -474,7 +475,7 @@ function runTrader_() {
           if (canOpen && set.dc && !dcPos.length) {
             var d3 = cb.c > bHH_(C, 20, k - 1) ? 1 : cb.c < bLL_(C, 20, k - 1) ? -1 : 0;
             if (d3) {
-              var q3 = meta_('get', '/symbols/' + encodeURIComponent(sym.btc) + '/current-price'), en3 = d3 > 0 ? q3.ask : q3.bid, st3 = en3 - d3 * 2 * A3[k], v3 = lots_(spec3, risk, 2 * A3[k]);
+              var q3 = meta_('get', '/symbols/' + encodeURIComponent(sym.btc) + '/current-price'), en3 = d3 > 0 ? q3.ask : q3.bid, st3 = en3 - d3 * 2 * A3[k], v3 = lots_(spec3, risk, 2 * A3[k], q3);
               if (v3) {
                 var r3 = trade_({ actionType: d3 > 0 ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL', symbol: sym.btc, volume: v3, stopLoss: rnd_(spec3, st3), comment: 'CG-DC' });
                 s3.pos = r3.positionId || r3.orderId;
