@@ -51,6 +51,7 @@ function testReport() { runSession_(null, true); }
 function setupTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('signalsTick').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('traderTick').timeBased().everyMinutes(5).create();
   for (var k in SESSIONS) { var s = SESSIONS[k]; ScriptApp.newTrigger('dailyReport').timeBased().everyDays(1).atHour(s.hour).nearMinute(0).inTimezone(s.tz).create(); }
   Logger.log('Reports scheduled: Asia 9:00 Tokyo, London 8:00 London, New York 9:00 New York (weekdays), crypto weekend 10:00 UTC (Sat-Sun)');
 }
@@ -232,6 +233,7 @@ function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).set
 function handlePost_(e) {
   try {
     var b = JSON.parse(e.postData.contents), props = PropertiesService.getScriptProperties();
+    if (b.bot) { return botPost_(b); }
     if (!b.token || !/^Expo(nent)?PushToken\[/.test(b.token)) { return out_({ ok: false }); }
     var s = b.subs || {}, has = (s.markets && s.markets.length && s.tfs && s.tfs.length) || s.reports;
     if (has) { props.setProperty('u:' + b.token, JSON.stringify({ m: (s.markets || []).slice(0, 12), t: (s.tfs || []).slice(0, 3), r: !!s.reports, at: Date.now() })); }
@@ -290,3 +292,231 @@ function runSignals_() {
     if (msgs.length) { sendPush_(msgs); }
   } finally { lock.releaseLock(); }
 }
+
+/* =====================================================================================
+ * CryptoGold auto-trader (DEMO account) through MetaApi -> MetaTrader 5 (Exness)
+ * Script properties (Project settings -> Script properties): META_TOKEN, META_ACCOUNT, BOT_PIN
+ * Strategies (chosen from backtests, both halves of the data profitable):
+ *   LB  Gold London breakout: Asian range 00-07 UTC, one stop order on the nearer side, TP 1.5x range, flat at 20:00 UTC
+ *   PB  Gold trend pullback: 1h candle rejects EMA20 in the 4h EMA50/200 trend, TP 3R
+ *   DC  Bitcoin Donchian: 4h close beyond the 20-bar channel, stop 2 ATR, trail 3 ATR, exit on 10-bar opposite break
+ * Every order has a stop loss at the broker. Daily loss limit closes everything for the day.
+ * ===================================================================================== */
+var BOT_DEF_ = { on: false, risk: 0.5, dailyLoss: 3, lb: true, pb: true, dc: true };
+var BOT_NAMES_ = { LB: 'Gold London breakout', PB: 'Gold trend pullback', DC: 'Bitcoin trend (Donchian)' };
+function botP_() { return PropertiesService.getScriptProperties(); }
+function botGet_(k, d) { try { var v = botP_().getProperty('bot:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+function botSet_(k, v) { botP_().setProperty('bot:' + k, JSON.stringify(v)); }
+function botSettings_() { var s = botGet_('settings', {}), o = {}; for (var k in BOT_DEF_) { o[k] = s[k] === undefined ? BOT_DEF_[k] : s[k]; } return o; }
+function botLog_(msg, push) {
+  var l = botGet_('log', []); l.unshift({ t: Date.now(), m: msg }); botSet_('log', l.slice(0, 40));
+  var owner = botP_().getProperty('bot:owner');
+  if (push && owner) { sendPush_([{ to: owner, title: '🤖 CryptoGold bot (demo)', body: msg, sound: 'default', channelId: 'signals', priority: 'high' }]); }
+}
+
+/* ---------- MetaApi REST ---------- */
+function metaRegion_() {
+  var p = botP_(), r = p.getProperty('META_REGION'); if (r) { return r; }
+  var res = UrlFetchApp.fetch('https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT'), { headers: { 'auth-token': p.getProperty('META_TOKEN') }, muteHttpExceptions: true });
+  var a = {}; try { a = JSON.parse(res.getContentText()); } catch (e) { /* */ }
+  r = a.region || 'new-york'; p.setProperty('META_REGION', r); return r;
+}
+function meta_(method, path, body, market) {
+  var p = botP_(), host = 'https://' + (market ? 'mt-market-data-client-api-v1.' : 'mt-client-api-v1.') + metaRegion_() + '.agiliumtrade.ai';
+  var res = UrlFetchApp.fetch(host + '/users/current/accounts/' + p.getProperty('META_ACCOUNT') + path, {
+    method: method, contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'auth-token': p.getProperty('META_TOKEN') }, payload: body ? JSON.stringify(body) : null
+  });
+  var code = res.getResponseCode(), txt = res.getContentText(), j = null;
+  try { j = JSON.parse(txt); } catch (e) { /* */ }
+  if (code >= 300) { throw new Error('MetaApi ' + code + ': ' + ((j && j.message) || txt).toString().slice(0, 200)); }
+  return j;
+}
+function metaCandles_(sym, tf, n) {
+  var c = meta_('get', '/historical-market-data/symbols/' + encodeURIComponent(sym) + '/timeframes/' + tf + '/candles?limit=' + n, null, true) || [];
+  return c.map(function (x) { return { t: Date.parse(x.time), o: x.open, h: x.high, l: x.low, c: x.close }; }).sort(function (a, b) { return a.t - b.t; });
+}
+var TFMS_ = { '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5 };
+function closedOnly_(c, tf) { var now = Date.now(); return c.filter(function (x) { return x.t + TFMS_[tf] <= now; }); }
+function trade_(body) {
+  var r = meta_('post', '/trade', body);
+  if (!r || (r.numericCode !== 10009 && r.numericCode !== 10008 && r.stringCode !== 'TRADE_RETCODE_DONE' && r.stringCode !== 'TRADE_RETCODE_PLACED')) { throw new Error('Trade refused: ' + (r && (r.message || r.stringCode))); }
+  return r;
+}
+
+/* ---------- symbols and sizes ---------- */
+function botSymbols_() {
+  var s = botGet_('sym', null); if (s && s.gold && s.btc) { return s; }
+  var list = meta_('get', '/symbols') || [];
+  function pick(re) { var m = list.filter(function (x) { return re.test(x); }); m.sort(function (a, b) { return a.length - b.length; }); return m[0]; }
+  s = { gold: pick(/^XAUUSD/), btc: pick(/^BTCUSD/) }; s.spec = {};
+  [s.gold, s.btc].forEach(function (x) { if (x) { s.spec[x] = meta_('get', '/symbols/' + encodeURIComponent(x) + '/specification'); } });
+  botSet_('sym', s); return s;
+}
+function lots_(spec, riskMoney, dist) {
+  var cs = spec.contractSize || 1, step = spec.volumeStep || 0.01, mn = spec.minVolume || 0.01, mx = spec.maxVolume || 100;
+  var perLot = dist * cs; if (perLot <= 0) { return 0; }
+  var v = Math.floor(riskMoney / perLot / step) * step;
+  if (v < mn) { if (mn * perLot > riskMoney * 1.5) { return 0; } v = mn; }
+  return +Math.min(v, mx).toFixed(Math.max(0, Math.round(-Math.log(step) / Math.LN10)));
+}
+function rnd_(spec, p) { var d = spec.digits === undefined ? 2 : spec.digits; return +p.toFixed(d); }
+
+/* ---------- indicators (same as the backtest) ---------- */
+function bEma_(c, n) { var k = 2 / (n + 1), o = [], e = null; c.forEach(function (x, i) { e = e === null ? x.c : x.c * k + e * (1 - k); o.push(i >= n - 1 ? e : null); }); return o; }
+function bAtr_(c, n) { var o = [], a = null; c.forEach(function (x, i) { var tr = i ? Math.max(x.h - x.l, Math.abs(x.h - c[i - 1].c), Math.abs(x.l - c[i - 1].c)) : x.h - x.l; a = a === null ? tr : (a * (n - 1) + tr) / n; o.push(i >= n ? a : null); }); return o; }
+function bHH_(c, n, i) { var m = -Infinity; for (var k = i - n + 1; k <= i; k++) { m = Math.max(m, c[k].h); } return m; }
+function bLL_(c, n, i) { var m = Infinity; for (var k = i - n + 1; k <= i; k++) { m = Math.min(m, c[k].l); } return m; }
+
+/* ---------- main tick, every 5 minutes ---------- */
+function runTrader_() {
+  var p = botP_(); if (!p.getProperty('META_TOKEN') || !p.getProperty('META_ACCOUNT')) { return; }
+  var lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) { return; }
+  try {
+    var set = botSettings_(), st = botGet_('state', {}), now = new Date(), today = now.toISOString().slice(0, 10), h = now.getUTCHours();
+    var acc = meta_('get', '/account-information');
+    var day = botGet_('day', {});
+    if (day.d !== today) { day = { d: today, start: acc.balance, halted: false }; botSet_('day', day); }
+    var positions = meta_('get', '/positions') || [], orders = meta_('get', '/orders') || [];
+    var mine = function (list, tag) { return list.filter(function (x) { return (x.comment || '').indexOf('CG-' + tag) === 0 || (st[tag] && (st[tag].pos === x.id || st[tag].order === x.id)); }); };
+
+    /* trades closed by the broker since the last tick */
+    ['LB', 'PB', 'DC'].forEach(function (tag) {
+      var s = st[tag]; if (!s || !s.pos) { return; }
+      var still = mine(positions, tag); if (still.length) { s.pos = still[0].id; return; }
+      var pnl = null; try { var deals = meta_('get', '/history-deals/position/' + s.pos) || []; pnl = deals.reduce(function (a, d) { return a + (d.profit || 0) + (d.commission || 0) + (d.swap || 0); }, 0); } catch (e) { /* */ }
+      botLog_((pnl === null ? '' : (pnl >= 0 ? '✅ +' : '❌ ') + pnl.toFixed(2) + ' ' + (acc.currency || 'USD') + ' · ') + BOT_NAMES_[tag] + ' trade closed', true);
+      s.pos = null;
+    });
+
+    /* daily loss limit */
+    if (!day.halted && acc.equity <= day.start * (1 - set.dailyLoss / 100)) {
+      ['LB', 'PB', 'DC'].forEach(function (tag) {
+        mine(positions, tag).forEach(function (x) { try { trade_({ actionType: 'POSITION_CLOSE_ID', positionId: x.id }); } catch (e) { /* */ } });
+        mine(orders, tag).forEach(function (x) { try { trade_({ actionType: 'ORDER_CANCEL', orderId: x.id }); } catch (e) { /* */ } });
+      });
+      day.halted = true; botSet_('day', day);
+      botLog_('⛔ Daily loss limit (' + set.dailyLoss + '%) reached: all bot trades closed, paused until tomorrow', true);
+    }
+    var canOpen = set.on && !day.halted;
+    var sym = botSymbols_(), risk = acc.balance * Math.min(Math.max(set.risk, 0.1), 3) / 100;
+
+    /* ---- LB: gold London breakout ---- */
+    if (sym.gold) {
+      var s1 = st.LB || (st.LB = {}), lbPos = mine(positions, 'LB'), lbOrd = mine(orders, 'LB');
+      if (lbOrd.length && h >= 12) { lbOrd.forEach(function (x) { try { trade_({ actionType: 'ORDER_CANCEL', orderId: x.id }); } catch (e) { /* */ } }); botLog_('Gold breakout: no break before 12:00 UTC, order cancelled'); }
+      if (lbPos.length && h >= 20) { lbPos.forEach(function (x) { try { trade_({ actionType: 'POSITION_CLOSE_ID', positionId: x.id }); } catch (e) { /* */ } }); }
+      lbPos.forEach(function (x) { s1.pos = x.id; });
+      if (canOpen && set.lb && h === 7 && s1.day !== today && !lbPos.length && !lbOrd.length && now.getUTCDay() >= 1 && now.getUTCDay() <= 5) {
+        s1.day = today;
+        var c15 = closedOnly_(metaCandles_(sym.gold, '15m', 40), '15m'), d0 = Date.parse(today + 'T00:00:00Z');
+        var asia = c15.filter(function (x) { return x.t >= d0 && x.t < d0 + 7 * 36e5; });
+        var dd = closedOnly_(metaCandles_(sym.gold, '1d', 30), '1d'), A = bAtr_(dd, 14), atrD = A[A.length - 1];
+        if (asia.length >= 20 && atrD) {
+          var hi = Math.max.apply(null, asia.map(function (x) { return x.h; })), lo = Math.min.apply(null, asia.map(function (x) { return x.l; })), rg = hi - lo;
+          var last = asia[asia.length - 1].c, spec = sym.spec[sym.gold], px = meta_('get', '/symbols/' + encodeURIComponent(sym.gold) + '/current-price');
+          if (rg < atrD * 0.15 || rg > atrD * 0.8) { botLog_('Gold breakout: Asian range ' + rg.toFixed(2) + ' outside the allowed size, no trade today'); }
+          else {
+            var dir = (last - lo) > (hi - last) ? 1 : -1, entry = dir > 0 ? hi : lo, sl = dir > 0 ? lo : hi, tp = entry + dir * 1.5 * rg;
+            var spread = px.ask - px.bid, vol = lots_(spec, risk, rg + spread);
+            if ((dir > 0 && px.ask >= entry) || (dir < 0 && px.bid <= entry)) { botLog_('Gold breakout: price already beyond the range, no trade today'); }
+            else if (!vol) { botLog_('Gold breakout: balance too small for the minimum lot'); }
+            else {
+              var r = trade_({ actionType: dir > 0 ? 'ORDER_TYPE_BUY_STOP' : 'ORDER_TYPE_SELL_STOP', symbol: sym.gold, volume: vol, openPrice: rnd_(spec, entry), stopLoss: rnd_(spec, sl), takeProfit: rnd_(spec, tp), comment: 'CG-LB' });
+              s1.order = r.orderId;
+              botLog_('📌 Gold breakout: ' + (dir > 0 ? 'BUY' : 'SELL') + ' STOP ' + vol + ' lot at ' + rnd_(spec, entry) + ' · SL ' + rnd_(spec, sl) + ' · TP ' + rnd_(spec, tp), true);
+            }
+          }
+        }
+      }
+    }
+
+    /* ---- PB: gold pullback to EMA20 on 1h in the 4h trend ---- */
+    if (sym.gold) {
+      var s2 = st.PB || (st.PB = {}), pbPos = mine(positions, 'PB'), lastH = Math.floor(Date.now() / 36e5) * 36e5 - 36e5;
+      pbPos.forEach(function (x) { s2.pos = x.id; });
+      if (canOpen && set.pb && !pbPos.length && s2.last !== lastH) {
+        s2.last = lastH;
+        var E = closedOnly_(metaCandles_(sym.gold, '1h', 80), '1h'), H = closedOnly_(metaCandles_(sym.gold, '4h', 260), '4h');
+        var i = E.length - 1, j = H.length - 1, e20 = bEma_(E, 20), AT = bAtr_(E, 14), f = bEma_(H, 50), sl2 = bEma_(H, 200);
+        if (i > 25 && j > 200 && e20[i] && AT[i] && f[j] && sl2[j]) {
+          var b = E[i], up = f[j] > sl2[j] && H[j].c > f[j], dn = f[j] < sl2[j] && H[j].c < f[j], d2 = 0, stop = 0;
+          if (up && b.l <= e20[i] && b.c > e20[i] && b.c > b.o) { d2 = 1; stop = Math.min(bLL_(E, 5, i), b.c - AT[i]); }
+          if (dn && b.h >= e20[i] && b.c < e20[i] && b.c < b.o) { d2 = -1; stop = Math.max(bHH_(E, 5, i), b.c + AT[i]); }
+          if (d2) {
+            var spec2 = sym.spec[sym.gold], q = meta_('get', '/symbols/' + encodeURIComponent(sym.gold) + '/current-price'), en = d2 > 0 ? q.ask : q.bid;
+            var dist = Math.abs(en - stop), v2 = lots_(spec2, risk, dist);
+            if (dist > 0 && v2 && ((d2 > 0 && stop < en) || (d2 < 0 && stop > en))) {
+              var r2 = trade_({ actionType: d2 > 0 ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL', symbol: sym.gold, volume: v2, stopLoss: rnd_(spec2, stop), takeProfit: rnd_(spec2, en + d2 * 3 * dist), comment: 'CG-PB' });
+              s2.pos = r2.positionId || r2.orderId;
+              botLog_('🚀 Gold pullback: ' + (d2 > 0 ? 'BUY ' : 'SELL ') + v2 + ' lot at ' + rnd_(spec2, en) + ' · SL ' + rnd_(spec2, stop) + ' · TP ' + rnd_(spec2, en + d2 * 3 * dist), true);
+            }
+          }
+        }
+      }
+    }
+
+    /* ---- DC: bitcoin Donchian on 4h ---- */
+    if (sym.btc) {
+      var s3 = st.DC || (st.DC = {}), dcPos = mine(positions, 'DC'), last4 = Math.floor(Date.now() / 144e5) * 144e5 - 144e5;
+      dcPos.forEach(function (x) { s3.pos = x.id; });
+      if (s3.last !== last4 && (dcPos.length || (canOpen && set.dc))) {
+        s3.last = last4;
+        var C = closedOnly_(metaCandles_(sym.btc, '4h', 80), '4h'), k = C.length - 1, A3 = bAtr_(C, 20), spec3 = sym.spec[sym.btc];
+        if (k > 25 && A3[k]) {
+          var cb = C[k];
+          dcPos.forEach(function (x) {
+            var isBuy = x.type === 'POSITION_TYPE_BUY';
+            if ((isBuy && cb.c < bLL_(C, 10, k - 1)) || (!isBuy && cb.c > bHH_(C, 10, k - 1))) { trade_({ actionType: 'POSITION_CLOSE_ID', positionId: x.id }); return; }
+            var ns = isBuy ? cb.c - 3 * A3[k] : cb.c + 3 * A3[k];
+            if ((isBuy && ns > (x.stopLoss || 0)) || (!isBuy && (!x.stopLoss || ns < x.stopLoss))) { try { trade_({ actionType: 'POSITION_MODIFY', positionId: x.id, stopLoss: rnd_(spec3, ns) }); } catch (e) { /* */ } }
+          });
+          if (canOpen && set.dc && !dcPos.length) {
+            var d3 = cb.c > bHH_(C, 20, k - 1) ? 1 : cb.c < bLL_(C, 20, k - 1) ? -1 : 0;
+            if (d3) {
+              var q3 = meta_('get', '/symbols/' + encodeURIComponent(sym.btc) + '/current-price'), en3 = d3 > 0 ? q3.ask : q3.bid, st3 = en3 - d3 * 2 * A3[k], v3 = lots_(spec3, risk, 2 * A3[k]);
+              if (v3) {
+                var r3 = trade_({ actionType: d3 > 0 ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL', symbol: sym.btc, volume: v3, stopLoss: rnd_(spec3, st3), comment: 'CG-DC' });
+                s3.pos = r3.positionId || r3.orderId;
+                botLog_('🚀 Bitcoin trend: ' + (d3 > 0 ? 'BUY ' : 'SELL ') + v3 + ' lot at ' + rnd_(spec3, en3) + ' · SL ' + rnd_(spec3, st3) + ' (trailing)', true);
+              } else { botLog_('Bitcoin trend: balance too small for the minimum lot'); }
+            }
+          }
+        }
+      }
+    }
+    botSet_('state', st);
+  } catch (err) {
+    botLog_('⚠️ ' + String(err.message || err).slice(0, 180));
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- app control: { bot: 'status' | 'set' | 'close', pin, settings?, push?, positionId? } ---------- */
+function botPost_(b) {
+  var p = botP_(), pin = p.getProperty('BOT_PIN');
+  if (!pin || String(b.pin || '') !== pin) { Utilities.sleep(1500); return out_({ ok: false, error: 'pin' }); }
+  if (!p.getProperty('META_TOKEN') || !p.getProperty('META_ACCOUNT')) { return out_({ ok: false, error: 'setup' }); }
+  if (b.push && /^Expo(nent)?PushToken\[/.test(b.push)) { p.setProperty('bot:owner', b.push); }
+  if (b.bot === 'set' && b.settings) {
+    var s = botSettings_(), n = b.settings;
+    if (n.on !== undefined) { s.on = !!n.on; botLog_(s.on ? '▶️ Bot turned ON' : '⏸ Bot turned OFF'); }
+    if (n.risk !== undefined) { s.risk = Math.min(Math.max(+n.risk || 0.5, 0.1), 3); }
+    if (n.dailyLoss !== undefined) { s.dailyLoss = Math.min(Math.max(+n.dailyLoss || 3, 1), 10); }
+    ['lb', 'pb', 'dc'].forEach(function (k) { if (n[k] !== undefined) { s[k] = !!n[k]; } });
+    botSet_('settings', s);
+  }
+  if (b.bot === 'close' && b.positionId) {
+    try { trade_({ actionType: 'POSITION_CLOSE_ID', positionId: String(b.positionId) }); botLog_('Trade closed from the app'); } catch (e) { return out_({ ok: false, error: String(e.message || e) }); }
+  }
+  try {
+    var acc = meta_('get', '/account-information'), pos = meta_('get', '/positions') || [], ord = meta_('get', '/orders') || [], day = botGet_('day', {});
+    return out_({
+      ok: true, settings: botSettings_(), day: day, names: BOT_NAMES_,
+      account: { name: acc.name, login: acc.login, server: acc.server, currency: acc.currency, balance: acc.balance, equity: acc.equity, type: acc.type },
+      positions: pos.map(function (x) { return { id: x.id, symbol: x.symbol, type: x.type, volume: x.volume, open: x.openPrice, price: x.currentPrice, sl: x.stopLoss, tp: x.takeProfit, profit: x.profit, comment: x.comment, time: x.time }; }),
+      orders: ord.map(function (x) { return { id: x.id, symbol: x.symbol, type: x.type, volume: x.volume, open: x.openPrice, sl: x.stopLoss, tp: x.takeProfit, comment: x.comment }; }),
+      log: botGet_('log', [])
+    });
+  } catch (e) { return out_({ ok: false, error: String(e.message || e), settings: botSettings_(), log: botGet_('log', []) }); }
+}
+function testTrader() { runTrader_(); Logger.log(JSON.stringify(botGet_('log', []).slice(0, 5))); }
