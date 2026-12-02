@@ -27,7 +27,7 @@ var SESSIONS = {
     intro: 'Tokyo, Hong Kong and Shanghai are opening', markets: [['^N225', 'Nikkei 225'], ['^HSI', 'Hang Seng'], ['000001.SS', 'Shanghai Composite'], ['JPY=X', 'USD/JPY'], ['AUDUSD=X', 'AUD/USD']] },
   london: { name: 'London Session', tz: 'Europe/London', hour: 8, weekdays: true, label: 'London and European session open',
     intro: 'London, Frankfurt and Paris are opening', markets: [['^FTSE', 'FTSE 100'], ['^GDAXI', 'DAX'], ['^FCHI', 'CAC 40'], ['EURUSD=X', 'EUR/USD'], ['GBPUSD=X', 'GBP/USD']] },
-  newyork: { name: 'New York Session', tz: 'America/New_York', hour: 9, weekdays: true, label: 'New York session open (Wall Street opens at 9:30 ET)',
+  newyork: { name: 'New York Session', tz: 'America/New_York', hour: 9, weekdays: true, label: 'New York session open',
     intro: 'Wall Street opens in 30 minutes', markets: [['ES=F', 'S&P 500 futures'], ['NQ=F', 'Nasdaq 100 futures'], ['YM=F', 'Dow futures'], ['DX-Y.NYB', 'US Dollar Index'], ['^TNX', 'US 10-year yield'], ['CL=F', 'WTI crude oil']] },
   weekend: { name: 'Weekend', tz: 'Etc/UTC', hour: 10, weekdays: false, label: 'weekend crypto session',
     intro: 'stock and gold markets are closed but crypto trades 24/7', markets: [] }
@@ -183,7 +183,9 @@ function buildReport_(k) {
   var tr = getJSON_('https://api.coingecko.com/api/v3/search/trending'), coins = [];
   ((tr && tr.coins) || []).slice(0, 10).forEach(function (x) {
     if (coins.length >= 5) { return; }
-    var s = String(x.item.symbol || '').toUpperCase() + 'USDT', c = binance_(s, '1h', 200);
+    var base = String(x.item.symbol || '').toUpperCase();
+    if (/^(BTC|ETH|USDT|USDC|FDUSD|DAI|USDE|WBTC|STETH)$/.test(base)) { return; }
+    var s = base + 'USDT', c = binance_(s, '1h', 200);
     if (c.length < 60) { return; }
     var d = binance_(s, '1d', 120), px = c[c.length - 1].c, d24 = (px - c[Math.max(0, c.length - 25)].c) / c[Math.max(0, c.length - 25)].c * 100;
     coins.push({ name: x.item.name, sym: s, px: px, d24: d24, t1: trend_(c), tD: trend_(d), rsi: rsi_(c.map(function (k) { return k.c; }))[c.length - 1], rank: x.item.market_cap_rank });
