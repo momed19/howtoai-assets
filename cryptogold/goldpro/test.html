@@ -210,7 +210,7 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
 </div>
 <div id="toast"></div>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script>try{localStorage.setItem("gv-pin",JSON.stringify("test"));}catch(e){}
+<script>try{localStorage.setItem("gv-pin",JSON.stringify("test"));var tb=new URLSearchParams(location.search).get("tab");if(tb){localStorage.setItem("gv-tab",JSON.stringify(tb));}}catch(e){}
 window.GV_API=function(b){var B="https://data-api.binance.vision/api/v3/";
  if(b.gold==="snap"){return Promise.all([fetch(B+"ticker/bookTicker?symbol=PAXGUSDT").then(r=>r.json()),fetch(B+"ticker/24hr?symbol=PAXGUSDT").then(r=>r.json())]).then(function(a){return {ok:true,provider:"TEST DATA (Binance PAXG)",symbol:"PAXGUSDT",bid:+a[0].bidPrice,ask:+a[0].askPrice,time:new Date().toISOString(),open:+a[1].openPrice,high:+a[1].highPrice,low:+a[1].lowPrice,prevClose:+a[1].prevClosePrice,spec:{contractSize:100,minVolume:0.01,volumeStep:0.01}};});}
  if(b.gold==="candles"){return fetch(B+"klines?symbol=PAXGUSDT&interval="+b.tf+"&limit="+(b.n||300)).then(r=>r.json()).then(function(k){return {ok:true,c:k.map(function(x){return [x[0],+x[1],+x[2],+x[3],+x[4]];})};});}
