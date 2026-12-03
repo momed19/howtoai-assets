@@ -234,6 +234,7 @@ function handlePost_(e) {
   try {
     var b = JSON.parse(e.postData.contents), props = PropertiesService.getScriptProperties();
     if (b.bot) { return botPost_(b); }
+    if (b.gold) { return goldPost_(b); }
     if (!b.token || !/^Expo(nent)?PushToken\[/.test(b.token)) { return out_({ ok: false }); }
     var s = b.subs || {}, has = (s.markets && s.markets.length && s.tfs && s.tfs.length) || s.reports;
     if (has) { props.setProperty('u:' + b.token, JSON.stringify({ m: (s.markets || []).slice(0, 12), t: (s.tfs || []).slice(0, 3), r: !!s.reports, at: Date.now() })); }
@@ -525,3 +526,57 @@ function botPost_(b) {
   } catch (e) { return out_({ ok: false, error: String(e.message || e), settings: botSettings_(), log: botGet_('log', []) }); }
 }
 function testTrader() { runTrader_(); Logger.log(JSON.stringify(botGet_('log', []).slice(0, 5))); }
+
+/* =====================================================================================
+ * GOLD VISION PRO data API (owner only, PIN): real Exness XAU/USD prices through MetaApi,
+ * cached so the page can poll often without hitting MetaApi on every request.
+ *   { gold: 'snap', pin }                 -> bid/ask, day open/high/low, previous close, symbol spec, server time
+ *   { gold: 'candles', pin, tf, n }       -> [[t,o,h,l,c,v], ...] for 1m 5m 15m 30m 1h 4h 1d 1w
+ *   { gold: 'calendar', pin }             -> this week's USD economic events (Forex Factory feed)
+ *   { gold: 'macro', pin }                -> US Dollar Index and US 10-year yield (Yahoo Finance)
+ * ===================================================================================== */
+var GOLD_TTL_ = { '1m': 15, '5m': 25, '15m': 40, '30m': 60, '1h': 90, '4h': 180, '1d': 600, '1w': 1800 };
+function goldCache_(key, ttl, fn) {
+  var cache = CacheService.getScriptCache(), hit = cache.get(key);
+  if (hit) { try { return JSON.parse(hit); } catch (e) { /* refetch */ } }
+  var v = fn(); try { cache.put(key, JSON.stringify(v), ttl); } catch (e) { /* too big to cache */ } return v;
+}
+function goldPost_(b) {
+  var p = botP_(), pin = p.getProperty('BOT_PIN');
+  if (!pin || String(b.pin || '') !== pin) { Utilities.sleep(1500); return out_({ ok: false, error: 'pin' }); }
+  try {
+    var sym = botSymbols_().gold; if (!sym) { return out_({ ok: false, error: 'no gold symbol on this account' }); }
+    var now = Date.now();
+    if (b.gold === 'snap') {
+      var q = goldCache_('g:px', 4, function () { return meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); });
+      var d = goldCache_('g:d1', 60, function () { return metaCandles_(sym, '1d', 3); });
+      var today = d[d.length - 1] || {}, prev = d[d.length - 2] || {}, spec = botSymbols_().spec[sym] || {};
+      return out_({ ok: true, provider: 'Exness via MetaApi', symbol: sym, bid: q.bid, ask: q.ask, time: q.time, brokerTime: q.brokerTime, server: now,
+        open: today.o, high: today.h, low: today.l, prevClose: prev.c,
+        spec: { contractSize: spec.contractSize, minVolume: spec.minVolume, maxVolume: spec.maxVolume, volumeStep: spec.volumeStep, digits: spec.digits, tickSize: spec.tickSize } });
+    }
+    if (b.gold === 'candles') {
+      var tf = GOLD_TTL_[b.tf] ? b.tf : '15m', n = Math.min(Math.max(+b.n || 300, 50), 600);
+      var c = goldCache_('g:c:' + tf + ':' + n, GOLD_TTL_[tf], function () {
+        return metaCandles_(sym, tf, n).map(function (x) { return [x.t, x.o, x.h, x.l, x.c]; });
+      });
+      return out_({ ok: true, provider: 'Exness via MetaApi', symbol: sym, tf: tf, server: now, c: c });
+    }
+    if (b.gold === 'calendar') {
+      var ev = goldCache_('g:cal', 1800, function () {
+        var r = UrlFetchApp.fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { muteHttpExceptions: true });
+        if (r.getResponseCode() >= 300) { return { err: 'calendar ' + r.getResponseCode() }; }
+        return { at: Date.now(), list: JSON.parse(r.getContentText()).filter(function (x) { return x.country === 'USD' && (x.impact === 'High' || x.impact === 'Medium'); }) };
+      });
+      return out_({ ok: !ev.err, error: ev.err, provider: 'Forex Factory weekly calendar', fetched: ev.at, events: ev.list || [] });
+    }
+    if (b.gold === 'macro') {
+      var m = goldCache_('g:macro', 300, function () {
+        function last(s) { var y = yahoo_(s, '1d', '5d'), c = y.c; if (!c.length) { return null; } var a = c[c.length - 1], z = c.length > 1 ? c[c.length - 2] : a; return { v: (y.meta && y.meta.regularMarketPrice) || a.c, prev: (y.meta && y.meta.chartPreviousClose) || z.c, t: (y.meta && y.meta.regularMarketTime) || a.t }; }
+        return { dxy: last('DX-Y.NYB'), us10y: last('^TNX'), at: Date.now() };
+      });
+      return out_({ ok: true, provider: 'Yahoo Finance', dxy: m.dxy, us10y: m.us10y, fetched: m.at });
+    }
+    return out_({ ok: false, error: 'unknown request' });
+  } catch (e) { return out_({ ok: false, error: String(e.message || e) }); }
+}
