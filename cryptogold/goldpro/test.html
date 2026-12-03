@@ -10,7 +10,9 @@
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#08090B;--bg2:#0F1115;--card:#13161C;--card2:#191D25;--line:#232834;--ink:#ECEEF2;--mut:#8B93A3;--gold:#E9B949;--gold2:#C8952B;--up:#16C784;--dn:#F0435A;--warn:#F5A524;--r:14px;--mono:'JetBrains Mono',ui-monospace,monospace}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;min-width:0}
+html,body{overflow-x:hidden;max-width:100vw}
+.card,.tab,.wrap,section{max-width:100%}#chartBox,#chart{width:100%}canvas{max-width:none}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Cairo,system-ui,sans-serif}
 button,input,select,textarea{font:inherit;color:inherit}
 .num{font-family:var(--mono);direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
