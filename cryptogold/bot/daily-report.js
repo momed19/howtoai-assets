@@ -618,7 +618,7 @@ function gvQuotesRaw_(symbols) {
     var rs = UrlFetchApp.fetchAll(need.map(function (x) { return { url: host + '/symbols/' + encodeURIComponent(x.b) + '/current-price', headers: hdr, muteHttpExceptions: true }; }));
     rs.forEach(function (r, i) { try { if (r.getResponseCode() < 300) { need[i].q = JSON.parse(r.getContentText()); cache.put('g:qp:' + need[i].b, JSON.stringify(need[i].q), 20); } } catch (e) { /* skip */ } });
   }
-  var D = gvMultiCandles_(list.map(function (x) { return { sym: x.b, tf: '1d', n: 2, ttl: 1800 }; }));
+  var D = gvMultiCandles_(list.map(function (x) { return { sym: x.b, tf: '1d', n: 2, ttl: 900 }; }));
   list.forEach(function (x, i) {
     var d = D[i];
     var today = d && d[d.length - 1], prev = d && d[d.length - 2];
@@ -668,7 +668,10 @@ function gvMultiCandles_(reqs) {
   var host = 'https://mt-market-data-client-api-v1.' + metaRegion_() + '.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT');
   reqs.forEach(function (r, i) { var k = 'g:mc:' + r.sym + ':' + r.tf + ':' + r.n, h = cache.get(k); if (h) { try { out[i] = JSON.parse(h); return; } catch (e) { /* refetch */ } } need.push({ i: i, k: k, r: r }); });
   if (need.length) {
-    var rs = UrlFetchApp.fetchAll(need.map(function (x) { return { url: host + '/historical-market-data/symbols/' + encodeURIComponent(x.r.sym) + '/timeframes/' + x.r.tf + '/candles?limit=' + x.r.n, headers: { 'auth-token': p.getProperty('META_TOKEN') }, muteHttpExceptions: true }; }));
+    var rs = [];   /* MetaApi allows 5 parallel market-data requests per account */
+    for (var c0 = 0; c0 < need.length; c0 += 5) {
+      rs = rs.concat(UrlFetchApp.fetchAll(need.slice(c0, c0 + 5).map(function (x) { return { url: host + '/historical-market-data/symbols/' + encodeURIComponent(x.r.sym) + '/timeframes/' + x.r.tf + '/candles?limit=' + x.r.n, headers: { 'auth-token': p.getProperty('META_TOKEN') }, muteHttpExceptions: true }; })));
+    }
     rs.forEach(function (res, j) {
       var x = need[j]; if (res.getResponseCode() >= 300) { out[x.i] = null; return; }
       try {
