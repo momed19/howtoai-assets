@@ -549,6 +549,8 @@ function goldPost_(b) {
     if (b.gold === 'quotes') { return out_(gvQuotes_(b.symbols)); }
     if (b.gold === 'register') { return out_(gvRegister_(b)); }
     if (b.gold === 'alerts') { return out_(gvAlerts_(b)); }
+    if (b.gold === 'testpush') { return out_(gvTestPush_()); }
+    if (b.gold === 'bundle') { return out_(gvBundle_(b)); }
     var sym = b.symbol ? gvBroker_(b.symbol) : botSymbols_().gold; if (!sym) { return out_({ ok: false, error: 'symbol not available: ' + (b.symbol || 'gold') }); }
     var now = Date.now(), ck = sym + ':';
     if (b.gold === 'snap') {
@@ -604,6 +606,10 @@ function gvSpec_(sym) {
 }
 /** many quotes in one call (dashboard): prices cached 20 s, daily candles 10 min; MetaApi requests run in parallel */
 function gvQuotes_(symbols) {
+  var key = 'g:qall:' + Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, (symbols || []).join(','))).slice(0, 12);
+  return goldCache_(key, 15, function () { return gvQuotesRaw_(symbols); });
+}
+function gvQuotesRaw_(symbols) {
   var list = (symbols || []).slice(0, 30).map(function (c) { return { c: String(c).toUpperCase(), b: gvBroker_(c) }; }).filter(function (x) { return x.b; });
   var cache = CacheService.getScriptCache(), p = botP_(), host = 'https://mt-client-api-v1.' + metaRegion_() + '.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT');
   var hdr = { 'auth-token': p.getProperty('META_TOKEN') }, need = [], out = [];
@@ -612,8 +618,9 @@ function gvQuotes_(symbols) {
     var rs = UrlFetchApp.fetchAll(need.map(function (x) { return { url: host + '/symbols/' + encodeURIComponent(x.b) + '/current-price', headers: hdr, muteHttpExceptions: true }; }));
     rs.forEach(function (r, i) { try { if (r.getResponseCode() < 300) { need[i].q = JSON.parse(r.getContentText()); cache.put('g:qp:' + need[i].b, JSON.stringify(need[i].q), 20); } } catch (e) { /* skip */ } });
   }
-  list.forEach(function (x) {
-    var d = null; try { d = goldCache_('g:d1q:' + x.b, 600, function () { return metaCandles_(x.b, '1d', 2); }); } catch (e) { /* no daily */ }
+  var D = gvMultiCandles_(list.map(function (x) { return { sym: x.b, tf: '1d', n: 2, ttl: 1800 }; }));
+  list.forEach(function (x, i) {
+    var d = D[i];
     var today = d && d[d.length - 1], prev = d && d[d.length - 2];
     out.push(x.q ? { symbol: x.c, broker: x.b, bid: x.q.bid, ask: x.q.ask, time: x.q.time, open: today && today.o, high: today && today.h, low: today && today.l, prevClose: prev && prev.c } : { symbol: x.c, broker: x.b, error: 'unavailable' });
   });
@@ -633,7 +640,7 @@ function gvAlerts_(b) {
       .map(function (x) { return { id: String(x.id).slice(0, 20), s: String(x.s).toUpperCase().slice(0, 12), c: x.c, p: +x.p, done: !!x.done }; });
     botSet_('gvp:alerts', clean);
   }
-  return { ok: true, list: botGet_('gvp:alerts', []), log: botGet_('gvp:alog', []) };
+  return { ok: true, list: botGet_('gvp:alerts', []), log: botGet_('gvp:alog', []), devices: botGet_('gvp:tokens', []).length };
 }
 function gvCheckAlerts_() {
   var list = botGet_('gvp:alerts', []).filter(function (x) { return !x.done; }); if (!list.length) { return; }
@@ -653,4 +660,38 @@ function gvCheckAlerts_() {
   });
   botSet_('gvp:alog', log.slice(0, 40));
   if (msgs.length) { sendPush_(msgs); }
+}
+
+/** many candle series in parallel (UrlFetchApp.fetchAll), each cached on its own: [{ sym, tf, n, ttl }] -> [[{t,o,h,l,c}], ...] */
+function gvMultiCandles_(reqs) {
+  var cache = CacheService.getScriptCache(), p = botP_(), out = new Array(reqs.length), need = [];
+  var host = 'https://mt-market-data-client-api-v1.' + metaRegion_() + '.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT');
+  reqs.forEach(function (r, i) { var k = 'g:mc:' + r.sym + ':' + r.tf + ':' + r.n, h = cache.get(k); if (h) { try { out[i] = JSON.parse(h); return; } catch (e) { /* refetch */ } } need.push({ i: i, k: k, r: r }); });
+  if (need.length) {
+    var rs = UrlFetchApp.fetchAll(need.map(function (x) { return { url: host + '/historical-market-data/symbols/' + encodeURIComponent(x.r.sym) + '/timeframes/' + x.r.tf + '/candles?limit=' + x.r.n, headers: { 'auth-token': p.getProperty('META_TOKEN') }, muteHttpExceptions: true }; }));
+    rs.forEach(function (res, j) {
+      var x = need[j]; if (res.getResponseCode() >= 300) { out[x.i] = null; return; }
+      try {
+        var c = JSON.parse(res.getContentText()).map(function (y) { return { t: Date.parse(y.time), o: y.open, h: y.high, l: y.low, c: y.close }; }).sort(function (a, b) { return a.t - b.t; });
+        out[x.i] = c; try { cache.put(x.k, JSON.stringify(c), x.r.ttl || 60); } catch (e) { /* too big */ }
+      } catch (e) { out[x.i] = null; }
+    });
+  }
+  return out;
+}
+/** everything the analysis screen needs in ONE request: price + several timeframes */
+function gvBundle_(b) {
+  var sym = gvBroker_(b.symbol); if (!sym) { return { ok: false, error: 'symbol not available: ' + b.symbol }; }
+  var tfs = (b.tfs || []).filter(function (x) { return GOLD_TTL_[x]; }).slice(0, 8), n = Math.min(Math.max(+b.n || 300, 50), 500);
+  var q = goldCache_('g:px:' + sym + ':', 4, function () { return meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); });
+  var all = gvMultiCandles_(tfs.map(function (tf) { return { sym: sym, tf: tf, n: tf === '1w' ? 60 : n, ttl: GOLD_TTL_[tf] }; }).concat([{ sym: sym, tf: '1d', n: 3, ttl: 60 }]));
+  var d = all[all.length - 1] || [], today = d[d.length - 1] || {}, prev = d[d.length - 2] || {}, c = {};
+  tfs.forEach(function (tf, i) { c[tf] = (all[i] || []).map(function (x) { return [x.t, x.o, x.h, x.l, x.c]; }); });
+  return { ok: true, provider: 'Exness via MetaApi', symbol: sym, server: Date.now(), bid: q.bid, ask: q.ask, time: q.time, open: today.o, high: today.h, low: today.l, prevClose: prev.c, spec: gvSpec_(sym), candles: c };
+}
+function gvTestPush_() {
+  var tokens = botGet_('gvp:tokens', []);
+  if (!tokens.length) { return { ok: false, error: 'no device registered', devices: 0 }; }
+  sendPush_(tokens.map(function (tk) { return { to: tk, title: '🔔 GOLD VISION PRO', body: 'Test notification: alerts are working.', sound: 'default', channelId: 'alerts', priority: 'high' }; }));
+  return { ok: true, devices: tokens.length };
 }
