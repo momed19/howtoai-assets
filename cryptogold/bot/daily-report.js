@@ -592,16 +592,10 @@ var GV_ALLOWED_ = /^(XAUUSD|XAGUSD|XPTUSD|XPDUSD|EURUSD|GBPUSD|USDJPY|USDCHF|AUD
 var GV_SYMMAP_ = null;
 function gvBroker_(canon) {
   canon = String(canon || '').toUpperCase(); if (!GV_ALLOWED_.test(canon)) { return null; }
-  if (!GV_SYMMAP_) {       /* broker symbol list: slow to fetch, so kept in script properties (refreshed weekly) */
-    var acc = botP_().getProperty('META_ACCOUNT'), saved = botGet_('gvsym', null);
-    if (saved && saved.acc === acc && Date.now() - saved.at < 7 * 864e5) { GV_SYMMAP_ = saved.m; }
-    else {
-      var list = meta_('get', '/symbols') || [], m = {};
-      list.forEach(function (x) { var k = x.replace(/m$/, ''); if (GV_ALLOWED_.test(k) && (!m[k] || x.length < m[k].length)) { m[k] = x; } });
-      botSet_('gvsym', { acc: acc, at: Date.now(), m: m }); GV_SYMMAP_ = m;
-    }
-  }
-  return GV_SYMMAP_[canon] || null;
+  /* Exness names its symbols <canonical> + suffix ("m" on Standard accounts). The full symbol list from MetaApi
+     takes 40+ s to download, so it is not used; set the script property META_SUFFIX if your account uses another suffix. */
+  var suf = botP_().getProperty('META_SUFFIX'); if (suf === null) { suf = 'm'; }
+  return canon + suf;
 }
 function gvSpec_(sym) {
   var all = botGet_('gvspec', {}); if (all[sym]) { return all[sym]; }
