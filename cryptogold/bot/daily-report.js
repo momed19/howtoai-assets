@@ -545,19 +545,20 @@ function goldPost_(b) {
   var p = botP_(), pin = p.getProperty('BOT_PIN');
   if (!pin || String(b.pin || '') !== pin) { Utilities.sleep(1500); return out_({ ok: false, error: 'pin' }); }
   try {
-    var sym = botSymbols_().gold; if (!sym) { return out_({ ok: false, error: 'no gold symbol on this account' }); }
-    var now = Date.now();
+    if (b.gold === 'quotes') { return out_(gvQuotes_(b.symbols)); }
+    var sym = b.symbol ? gvBroker_(b.symbol) : botSymbols_().gold; if (!sym) { return out_({ ok: false, error: 'symbol not available: ' + (b.symbol || 'gold') }); }
+    var now = Date.now(), ck = sym + ':';
     if (b.gold === 'snap') {
-      var q = goldCache_('g:px', 4, function () { return meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); });
-      var d = goldCache_('g:d1', 60, function () { return metaCandles_(sym, '1d', 3); });
-      var today = d[d.length - 1] || {}, prev = d[d.length - 2] || {}, spec = botSymbols_().spec[sym] || {};
+      var q = goldCache_('g:px:' + ck, 4, function () { return meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); });
+      var d = goldCache_('g:d1:' + ck, 60, function () { return metaCandles_(sym, '1d', 3); });
+      var today = d[d.length - 1] || {}, prev = d[d.length - 2] || {}, spec = gvSpec_(sym);
       return out_({ ok: true, provider: 'Exness via MetaApi', symbol: sym, bid: q.bid, ask: q.ask, time: q.time, brokerTime: q.brokerTime, server: now,
         open: today.o, high: today.h, low: today.l, prevClose: prev.c,
         spec: { contractSize: spec.contractSize, minVolume: spec.minVolume, maxVolume: spec.maxVolume, volumeStep: spec.volumeStep, digits: spec.digits, tickSize: spec.tickSize } });
     }
     if (b.gold === 'candles') {
       var tf = GOLD_TTL_[b.tf] ? b.tf : '15m', n = Math.min(Math.max(+b.n || 300, 50), 600);
-      var c = goldCache_('g:c:' + tf + ':' + n, GOLD_TTL_[tf], function () {
+      var c = goldCache_('g:c:' + ck + tf + ':' + n, GOLD_TTL_[tf], function () {
         return metaCandles_(sym, tf, n).map(function (x) { return [x.t, x.o, x.h, x.l, x.c]; });
       });
       return out_({ ok: true, provider: 'Exness via MetaApi', symbol: sym, tf: tf, server: now, c: c });
@@ -566,9 +567,9 @@ function goldPost_(b) {
       var ev = goldCache_('g:cal', 1800, function () {
         var r = UrlFetchApp.fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { muteHttpExceptions: true });
         if (r.getResponseCode() >= 300) { return { err: 'calendar ' + r.getResponseCode() }; }
-        return { at: Date.now(), list: JSON.parse(r.getContentText()).filter(function (x) { return x.country === 'USD' && (x.impact === 'High' || x.impact === 'Medium'); }) };
+        return { at: Date.now(), list: JSON.parse(r.getContentText()).filter(function (x) { return /^(USD|EUR|GBP|JPY|CHF|AUD|CAD|NZD|CNY|All)$/.test(x.country) && (x.impact === 'High' || x.impact === 'Medium'); }) };
       });
-      return out_({ ok: !ev.err, error: ev.err, provider: 'Forex Factory weekly calendar', fetched: ev.at, events: ev.list || [] });
+      return out_({ ok: !ev.err, error: ev.err, provider: 'Forex Factory weekly calendar (unofficial feed, no actual values)', fetched: ev.at, events: ev.list || [] });
     }
     if (b.gold === 'macro') {
       var m = goldCache_('g:macro', 300, function () {
@@ -579,4 +580,39 @@ function goldPost_(b) {
     }
     return out_({ ok: false, error: 'unknown request' });
   } catch (e) { return out_({ ok: false, error: String(e.message || e) }); }
+}
+
+/* ---------- multi-market helpers: canonical symbol (EURUSD, US30, AAPL...) -> broker symbol (EURUSDm...) ---------- */
+var GV_ALLOWED_ = /^(XAUUSD|XAGUSD|XPTUSD|XPDUSD|EURUSD|GBPUSD|USDJPY|USDCHF|AUDUSD|USDCAD|NZDUSD|EURGBP|EURJPY|GBPJPY|EURCHF|AUDJPY|US30|USTEC|US500|DE30|UK100|JP225|USOIL|UKOIL|XNGUSD|AAPL|NVDA|TSLA|MSFT|AMZN|GOOGL|META|NFLX|AMD|BTCUSD|ETHUSD)$/;
+function gvBroker_(canon) {
+  canon = String(canon || '').toUpperCase(); if (!GV_ALLOWED_.test(canon)) { return null; }
+  var map = goldCache_('g:symmap', 21600, function () {
+    var list = meta_('get', '/symbols') || [], m = {};
+    list.forEach(function (x) { var k = x.replace(/m$/, ''); if (GV_ALLOWED_.test(k) && (!m[k] || x.length < m[k].length)) { m[k] = x; } });
+    return m;
+  });
+  return map[canon] || null;
+}
+function gvSpec_(sym) {
+  return goldCache_('g:spec:' + sym, 21600, function () {
+    var s = meta_('get', '/symbols/' + encodeURIComponent(sym) + '/specification') || {};
+    return { contractSize: s.contractSize, minVolume: s.minVolume, maxVolume: s.maxVolume, volumeStep: s.volumeStep, digits: s.digits, tickSize: s.tickSize, currency: s.profitCurrency || s.currencyProfit, description: s.description };
+  });
+}
+/** many quotes in one call (dashboard): prices cached 20 s, daily candles 10 min; MetaApi requests run in parallel */
+function gvQuotes_(symbols) {
+  var list = (symbols || []).slice(0, 30).map(function (c) { return { c: String(c).toUpperCase(), b: gvBroker_(c) }; }).filter(function (x) { return x.b; });
+  var cache = CacheService.getScriptCache(), p = botP_(), host = 'https://mt-client-api-v1.' + metaRegion_() + '.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT');
+  var hdr = { 'auth-token': p.getProperty('META_TOKEN') }, need = [], out = [];
+  list.forEach(function (x) { var h = cache.get('g:qp:' + x.b); if (h) { x.q = JSON.parse(h); } else { need.push(x); } });
+  if (need.length) {
+    var rs = UrlFetchApp.fetchAll(need.map(function (x) { return { url: host + '/symbols/' + encodeURIComponent(x.b) + '/current-price', headers: hdr, muteHttpExceptions: true }; }));
+    rs.forEach(function (r, i) { try { if (r.getResponseCode() < 300) { need[i].q = JSON.parse(r.getContentText()); cache.put('g:qp:' + need[i].b, JSON.stringify(need[i].q), 20); } } catch (e) { /* skip */ } });
+  }
+  list.forEach(function (x) {
+    var d = null; try { d = goldCache_('g:d1q:' + x.b, 600, function () { return metaCandles_(x.b, '1d', 2); }); } catch (e) { /* no daily */ }
+    var today = d && d[d.length - 1], prev = d && d[d.length - 2];
+    out.push(x.q ? { symbol: x.c, broker: x.b, bid: x.q.bid, ask: x.q.ask, time: x.q.time, open: today && today.o, high: today && today.h, low: today && today.l, prevClose: prev && prev.c } : { symbol: x.c, broker: x.b, error: 'unavailable' });
+  });
+  return { ok: true, provider: 'Exness via MetaApi', server: Date.now(), quotes: out };
 }
