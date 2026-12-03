@@ -374,6 +374,7 @@ function bLL_(c, n, i) { var m = Infinity; for (var k = i - n + 1; k <= i; k++) 
 /* ---------- main tick, every 5 minutes ---------- */
 function runTrader_() {
   var p = botP_(); if (!p.getProperty('META_TOKEN') || !p.getProperty('META_ACCOUNT')) { return; }
+  try { gvCheckAlerts_(); } catch (e) { /* alerts must never stop the trader */ }
   var lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) { return; }
   try {
     var set = botSettings_(), st = botGet_('state', {}), now = new Date(), today = now.toISOString().slice(0, 10), h = now.getUTCHours();
@@ -546,6 +547,8 @@ function goldPost_(b) {
   if (!pin || String(b.pin || '') !== pin) { Utilities.sleep(1500); return out_({ ok: false, error: 'pin' }); }
   try {
     if (b.gold === 'quotes') { return out_(gvQuotes_(b.symbols)); }
+    if (b.gold === 'register') { return out_(gvRegister_(b)); }
+    if (b.gold === 'alerts') { return out_(gvAlerts_(b)); }
     var sym = b.symbol ? gvBroker_(b.symbol) : botSymbols_().gold; if (!sym) { return out_({ ok: false, error: 'symbol not available: ' + (b.symbol || 'gold') }); }
     var now = Date.now(), ck = sym + ':';
     if (b.gold === 'snap') {
@@ -615,4 +618,39 @@ function gvQuotes_(symbols) {
     out.push(x.q ? { symbol: x.c, broker: x.b, bid: x.q.bid, ask: x.q.ask, time: x.q.time, open: today && today.o, high: today && today.h, low: today && today.l, prevClose: prev && prev.c } : { symbol: x.c, broker: x.b, error: 'unavailable' });
   });
   return { ok: true, provider: 'Exness via MetaApi', server: Date.now(), quotes: out };
+}
+
+/* ---------- GOLD VISION PRO app: device registration and server-side price alerts (push via Expo) ---------- */
+function gvRegister_(b) {
+  if (!b.token || !/^Expo(nent)?PushToken\[/.test(b.token)) { return { ok: false, error: 'bad token' }; }
+  var list = botGet_('gvp:tokens', []); if (list.indexOf(b.token) < 0) { list.push(b.token); } botSet_('gvp:tokens', list.slice(-5));
+  return { ok: true };
+}
+/* alerts: [{ id, s: canonical symbol, c: 'above'|'below', p: price, done?: bool }] — crypto symbols end with USDT and are read from Binance */
+function gvAlerts_(b) {
+  if (b.op === 'set') {
+    var clean = (b.list || []).slice(0, 50).filter(function (x) { return x && x.s && /^(above|below)$/.test(x.c) && +x.p > 0; })
+      .map(function (x) { return { id: String(x.id).slice(0, 20), s: String(x.s).toUpperCase().slice(0, 12), c: x.c, p: +x.p, done: !!x.done }; });
+    botSet_('gvp:alerts', clean);
+  }
+  return { ok: true, list: botGet_('gvp:alerts', []), log: botGet_('gvp:alog', []) };
+}
+function gvCheckAlerts_() {
+  var list = botGet_('gvp:alerts', []).filter(function (x) { return !x.done; }); if (!list.length) { return; }
+  var mt = [], crypto = [], px = {};
+  list.forEach(function (x) { if (/USDT$/.test(x.s)) { if (crypto.indexOf(x.s) < 0) { crypto.push(x.s); } } else if (mt.indexOf(x.s) < 0) { mt.push(x.s); } });
+  if (mt.length) { (gvQuotes_(mt).quotes || []).forEach(function (q) { if (q.bid) { px[q.symbol] = (q.bid + q.ask) / 2; } }); }
+  if (crypto.length) { try { getJSON_(CFG.BINANCE + '/ticker/price?symbols=' + encodeURIComponent(JSON.stringify(crypto))).forEach(function (q) { px[q.symbol] = +q.price; }); } catch (e) { /* */ } }
+  var all = botGet_('gvp:alerts', []), hit = [];
+  all.forEach(function (x) { var p = px[x.s]; if (x.done || !p) { return; } if (x.c === 'above' ? p >= x.p : p <= x.p) { x.done = true; hit.push({ x: x, p: p }); } });
+  if (!hit.length) { return; }
+  botSet_('gvp:alerts', all);
+  var log = botGet_('gvp:alog', []), tokens = botGet_('gvp:tokens', []), msgs = [];
+  hit.forEach(function (h) {
+    var body = h.x.s + ' ' + (h.x.c === 'above' ? '≥ ' : '≤ ') + h.x.p + ' (now ' + h.p + ')';
+    log.unshift({ t: Date.now(), m: body });
+    tokens.forEach(function (tk) { msgs.push({ to: tk, title: '🔔 GOLD VISION PRO', body: body, data: { s: h.x.s }, sound: 'default', channelId: 'alerts', priority: 'high' }); });
+  });
+  botSet_('gvp:alog', log.slice(0, 40));
+  if (msgs.length) { sendPush_(msgs); }
 }
