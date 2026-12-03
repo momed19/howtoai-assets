@@ -106,7 +106,8 @@
   function pollSnap() {
     return api({ gold: 'snap' }).then(function (d) {
       if (!d.ok) { throw new Error(d.error); }
-      snap = d; lastSnapAt = Date.now(); ctx.spec = d.spec; renderPrice(); liveCandle(); checkAlerts();
+      snap = d; lastSnapAt = Date.now(); ctx.spec = d.spec; renderPrice();
+      try { liveCandle(); checkAlerts(); } catch (err) { if (window.console) { console.warn(err); } }
     }).catch(function (e) { if (e.message !== 'pin') { setStatus('off', t('nodata')); } });
   }
   function setStatus(cls, txt) { $('status').className = 'pill ' + cls; $('statusT').textContent = txt; }
@@ -141,12 +142,13 @@
   function loadChart() {
     $('chartBox').classList.add('loading');
     return getCandles(S.tf, S.tf === '1w' ? 200 : 400).then(function (c) {
-      cs.setData(c); paintChartAnalysis(); chart.timeScale().scrollToRealTime(); $('chartBox').classList.remove('loading');
+      cs.setData(c.map(bar)); paintChartAnalysis(); chart.timeScale().scrollToRealTime(); $('chartBox').classList.remove('loading');
     }).catch(function () { $('chartBox').classList.remove('loading'); });
   }
+  function bar(b) { return { time: b.t, open: b.o, high: b.h, low: b.l, close: b.c }; }
   function liveCandle() {
     var c = candles[S.tf]; if (!c || !c.length || !snap || !cs) { return; }
-    var mid = (snap.bid + snap.ask) / 2, b = c[c.length - 1]; b.c = mid; b.h = Math.max(b.h, mid); b.l = Math.min(b.l, mid); cs.update(b); legend(null);
+    var mid = (snap.bid + snap.ask) / 2, b = c[c.length - 1]; b.c = mid; b.h = Math.max(b.h, mid); b.l = Math.min(b.l, mid); cs.update(bar(b)); legend(null);
   }
   function paintChartAnalysis() {
     var c = candles[S.tf]; if (!c || c.length < 60) { return; }
