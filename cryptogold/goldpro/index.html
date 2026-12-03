@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#08090B">
+<meta name="theme-color" content="#080B12">
 <title>GOLD VISION PRO</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
@@ -81,6 +81,19 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
   .setups{grid-template-columns:repeat(3,1fr)}.zones{grid-template-columns:1fr 1fr}.form{grid-template-columns:repeat(4,1fr)}
   #chartBox{height:64vh}
 }
+.symbtn{display:inline-flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:5px 10px;font-weight:800;cursor:pointer}
+.sess{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.sess div{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:12px}.sess b{display:block}.sess .on{color:var(--up)}.sess .off{color:var(--mut)}
+.mrow{display:grid;grid-template-columns:auto 1fr auto auto;gap:4px 10px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line);cursor:pointer}.mrow:hover{background:var(--bg2)}
+.mrow .nm b{display:block;font-size:13.5px}.mrow .nm span{font-size:11px;color:var(--mut)}.mrow .pr{font:700 13.5px var(--mono);direction:ltr;text-align:end}.mrow .ch{font:700 12px var(--mono);direction:ltr;min-width:64px;text-align:center;border-radius:6px;padding:3px 6px}
+.ch.u{background:#16c78422;color:var(--up)}.ch.d{background:#f0435a22;color:var(--dn)}.ch.z{background:#8b93a322;color:var(--mut)}
+.star{background:none;border:0;color:var(--mut);font-size:17px;cursor:pointer;padding:0 2px}.star.on{color:var(--gold)}
+.dot2{width:7px;height:7px;border-radius:50%;display:inline-block;margin-inline-end:4px;background:var(--mut)}.dot2.live{background:var(--up)}.dot2.delayed{background:var(--warn)}.dot2.closed{background:var(--dn)}
+.heat{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px}.heat div{border-radius:10px;padding:8px;font-size:12px;cursor:pointer;min-height:58px}.heat b{display:block;font-size:13px}
+#pick{position:fixed;inset:0;background:#000a;z-index:70;display:none;align-items:flex-end;justify-content:center}#pick.on{display:flex}
+#pbox{background:var(--bg);width:100%;max-width:560px;height:82vh;border-radius:16px 16px 0 0;border:1px solid var(--line);display:flex;flex-direction:column}
+#pq{margin:12px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg2)}#plist{overflow-y:auto;flex:1;padding:0 8px}
+.filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+@media (min-width:900px){.heat{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}}
 </style>
 </head>
 <body>
@@ -102,9 +115,9 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
 </div></header>
 
 <div class="wrap">
-  <section class="card price">
+  <section class="card price" id="priceCard">
     <div>
-      <div class="meta"><span>XAU/USD</span><span id="sess">—</span></div>
+      <div class="meta"><button class="symbtn" id="symBtn"><span id="symT">XAU/USD</span> ▾</button><span id="sess">—</span></div>
       <div class="px" id="px">—</div>
       <div class="chg" id="chg">—</div>
     </div>
@@ -113,7 +126,7 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
         <div class="kv"><span data-t="bid"></span><b id="bid">—</b></div>
         <div class="kv"><span data-t="ask"></span><b id="ask">—</b></div>
         <div class="kv"><span data-t="spread"></span><b id="spr">—</b></div>
-        <div class="kv"><span data-t="open"></span><b id="op">—</b></div>
+        <div class="kv"><span data-t="openP"></span><b id="op">—</b></div>
         <div class="kv"><span data-t="high"></span><b id="hi">—</b></div>
         <div class="kv"><span data-t="low"></span><b id="lo">—</b></div>
         <div class="kv"><span data-t="bias"></span><b id="ovb">—</b></div>
@@ -125,7 +138,18 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
 
   <nav class="tabs" id="tabs"></nav>
 
-  <section class="tab on" id="t-chart">
+  <section class="tab" id="t-markets">
+    <div class="card"><h3 data-t="sessions"></h3><div class="sess" id="sessions"></div></div>
+    <div class="card">
+      <input id="mq" style="width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:8px">
+      <div class="filters" id="classes"></div>
+      <div id="mlist"></div>
+      <div class="meta" id="mMeta" style="margin-top:8px"></div>
+    </div>
+    <div class="card"><h3 data-t="heatmap"></h3><div class="heat" id="heat"></div><p class="mut" style="font-size:12px" data-t="sentimentNote"></p></div>
+  </section>
+
+  <section class="tab" id="t-chart">
     <div class="card" style="padding:10px">
       <div class="tfs" id="tfs"></div>
       <div id="chartBox"><div id="chart"></div><canvas id="ov"></canvas><div id="lg"></div></div>
@@ -139,28 +163,29 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
     <div class="card" style="margin-top:12px"><h3><span data-t="zones"></span> <small id="zTf"></small></h3><div class="zones" id="zones"></div></div>
   </section>
 
-  <section class="tab" id="t-mtf"><div class="card"><h3 data-t="mtf"></h3><div class="tw"><table id="mtfT"></table></div></div></section>
+  <section class="tab" id="t-mtf"><div class="card"><h3 data-t="mtf"></h3><div class="tw"><table id="mtfT"></table></div><p class="mut" style="font-size:12px" data-t="scoreHelp"></p></div></section>
 
   <section class="tab" id="t-liq"><div class="card"><h3><span data-t="liq"></span> <small id="liqTf"></small></h3><div id="liq"></div><p class="mut" style="font-size:12px" data-t="liqNote"></p></div></section>
 
   <section class="tab" id="t-news">
     <div class="card"><h3 data-t="macro"></h3><div class="grid" id="macro"></div><div class="meta" id="macroMeta" style="margin-top:6px"></div></div>
-    <div class="card"><h3 data-t="calendar"></h3><div id="cal"></div><div class="meta" id="calMeta"></div></div>
+    <div class="card"><h3 data-t="calendar"></h3><div class="filters" id="calF"></div><div id="cal"></div><div class="meta" id="calMeta"></div></div>
   </section>
 
   <section class="tab" id="t-risk">
-    <div class="card"><h3 data-t="riskCalc"></h3>
-      <div class="form" id="rf">
+    <div class="card"><h3><span data-t="riskCalc"></span> <small id="rSym"></small></h3>
+      <div class="form">
         <label><span data-t="capital"></span><input id="rCap" type="number" inputmode="decimal" value="100"></label>
         <label><span data-t="riskPct"></span><input id="rPct" type="number" inputmode="decimal" value="1" step="0.1"></label>
         <label><span data-t="direction"></span><select id="rDir"><option>BUY</option><option>SELL</option></select></label>
-        <label><span data-t="entry"></span><input id="rEn" type="number" inputmode="decimal" step="0.01"></label>
-        <label><span data-t="sl"></span><input id="rSl" type="number" inputmode="decimal" step="0.01"></label>
-        <label><span data-t="tp"></span><input id="rTp" type="number" inputmode="decimal" step="0.01"></label>
+        <label><span data-t="entry"></span><input id="rEn" type="number" inputmode="decimal" step="any"></label>
+        <label><span data-t="sl"></span><input id="rSl" type="number" inputmode="decimal" step="any"></label>
+        <label><span data-t="tps"></span><input id="rTp" inputmode="decimal" placeholder="TP1, TP2, TP3"></label>
         <div class="full"><span class="mut" style="font-size:12px" data-t="leverage"></span><div class="chips" id="levs"></div></div>
         <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="rCalc" data-t="calc"></button><button class="btn2" id="rUse" data-t="useSetup"></button></div>
       </div>
       <div id="rOut" style="margin-top:12px"></div>
+      <div class="warnbox" data-t="levWarn"></div>
     </div>
   </section>
 
@@ -168,14 +193,17 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
     <div class="card"><h3 data-t="stats"></h3><div class="grid" id="jStats"></div><div class="tw" style="margin-top:10px"><table id="jBy"></table></div></div>
     <div class="card"><h3 data-t="addTrade"></h3>
       <div class="form">
+        <label><span data-t="asset"></span><select id="jSym"></select></label>
         <label><span data-t="style"></span><select id="jStyle"><option value="scalp">Scalping</option><option value="intraday">Intraday</option><option value="swing">Swing</option></select></label>
         <label><span data-t="direction"></span><select id="jDir"><option>BUY</option><option>SELL</option></select></label>
-        <label><span data-t="tf"></span><select id="jTf"><option>5m</option><option selected>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option></select></label>
-        <label><span data-t="lots"></span><input id="jLots" type="number" step="0.01" value="0.01"></label>
-        <label><span data-t="entry"></span><input id="jEn" type="number" step="0.01"></label>
-        <label><span data-t="exit"></span><input id="jEx" type="number" step="0.01"></label>
-        <label><span data-t="sl"></span><input id="jSl" type="number" step="0.01"></label>
-        <label><span data-t="pnl"></span><input id="jPnl" type="number" step="0.01" placeholder="auto"></label>
+        <label><span data-t="tf"></span><select id="jTf"><option>M5</option><option selected>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option></select></label>
+        <label><span data-t="lots"></span><input id="jLots" type="number" step="any" value="0.01"></label>
+        <label><span data-t="leverage"></span><input id="jLev" type="number" step="1" value="100"></label>
+        <label><span data-t="entry"></span><input id="jEn" type="number" step="any"></label>
+        <label><span data-t="sl"></span><input id="jSl" type="number" step="any"></label>
+        <label><span data-t="tp"></span><input id="jTp" type="number" step="any"></label>
+        <label><span data-t="exit"></span><input id="jEx" type="number" step="any"></label>
+        <label><span data-t="pnl"></span><input id="jPnl" type="number" step="any" placeholder="auto"></label>
         <label class="full"><span data-t="notes"></span><textarea id="jNote" rows="2"></textarea></label>
         <label class="full"><span data-t="shot"></span><input id="jImg" type="file" accept="image/*"></label>
         <div class="full"><button class="btn" id="jAdd" data-t="save"></button></div>
@@ -185,6 +213,15 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
   </section>
 
   <section class="tab" id="t-alerts">
+    <div class="card"><h3 data-t="priceAlerts"></h3>
+      <div class="form">
+        <label><span data-t="asset"></span><select id="paSym"></select></label>
+        <label><span data-t="condition"></span><select id="paCond"><option value="above">≥</option><option value="below">≤</option></select></label>
+        <label><span data-t="price"></span><input id="paPx" type="number" step="any"></label>
+        <div style="display:flex;align-items:flex-end"><button class="btn" id="paAdd" data-t="add"></button></div>
+      </div>
+      <div id="paList" style="margin-top:8px"></div>
+    </div>
     <div class="card"><h3 data-t="alerts"></h3><div class="chips" id="alertTypes"></div>
       <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="aPerm" data-t="enableNotif"></button></div>
       <p class="mut" style="font-size:12px" data-t="alertNote"></p><div id="aLog"></div></div>
@@ -198,7 +235,7 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
         <label><span data-t="defStyle"></span><select id="sStyle"><option value="scalp">Scalping</option><option value="intraday">Intraday</option><option value="swing">Swing</option></select></label>
         <label><span data-t="riskPct"></span><input id="sRisk" type="number" step="0.1" value="1"></label>
         <label><span data-t="timezone"></span><input value="Africa/Casablanca" disabled></label>
-        <label><span data-t="broker"></span><input id="sBroker" disabled></label>
+        <label><span data-t="broker"></span><input value="Exness (MetaApi) · Binance" disabled></label>
         <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="sSave" data-t="save"></button><button class="btn2" id="sLock" data-t="lock"></button></div>
       </div>
       <p class="mut" style="font-size:12px" data-t="keysNote"></p>
@@ -208,9 +245,10 @@ footer.disc{font-size:11.5px;color:var(--mut);text-align:center;margin-top:16px}
   <footer class="disc" data-t="disclaimer"></footer>
 </div>
 </div>
+<div id="pick"><div id="pbox"><input id="pq"><div id="plist"></div></div></div>
 <div id="toast"></div>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="engine.js"></script>
+<script src="gv-engine.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
