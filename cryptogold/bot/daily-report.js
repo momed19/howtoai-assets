@@ -589,20 +589,27 @@ function goldPost_(b) {
 
 /* ---------- multi-market helpers: canonical symbol (EURUSD, US30, AAPL...) -> broker symbol (EURUSDm...) ---------- */
 var GV_ALLOWED_ = /^(XAUUSD|XAGUSD|XPTUSD|XPDUSD|EURUSD|GBPUSD|USDJPY|USDCHF|AUDUSD|USDCAD|NZDUSD|EURGBP|EURJPY|GBPJPY|EURCHF|AUDJPY|US30|USTEC|US500|DE30|UK100|JP225|USOIL|UKOIL|XNGUSD|AAPL|NVDA|TSLA|MSFT|AMZN|GOOGL|META|NFLX|AMD|BTCUSD|ETHUSD)$/;
+var GV_SYMMAP_ = null;
 function gvBroker_(canon) {
   canon = String(canon || '').toUpperCase(); if (!GV_ALLOWED_.test(canon)) { return null; }
-  var map = goldCache_('g:symmap', 21600, function () {
-    var list = meta_('get', '/symbols') || [], m = {};
-    list.forEach(function (x) { var k = x.replace(/m$/, ''); if (GV_ALLOWED_.test(k) && (!m[k] || x.length < m[k].length)) { m[k] = x; } });
-    return m;
-  });
-  return map[canon] || null;
+  if (!GV_SYMMAP_) {       /* broker symbol list: slow to fetch, so kept in script properties (refreshed weekly) */
+    var acc = botP_().getProperty('META_ACCOUNT'), saved = botGet_('gvsym', null);
+    if (saved && saved.acc === acc && Date.now() - saved.at < 7 * 864e5) { GV_SYMMAP_ = saved.m; }
+    else {
+      var list = meta_('get', '/symbols') || [], m = {};
+      list.forEach(function (x) { var k = x.replace(/m$/, ''); if (GV_ALLOWED_.test(k) && (!m[k] || x.length < m[k].length)) { m[k] = x; } });
+      botSet_('gvsym', { acc: acc, at: Date.now(), m: m }); GV_SYMMAP_ = m;
+    }
+  }
+  return GV_SYMMAP_[canon] || null;
 }
 function gvSpec_(sym) {
-  return goldCache_('g:spec:' + sym, 21600, function () {
+  var all = botGet_('gvspec', {}); if (all[sym]) { return all[sym]; }
+  all[sym] = (function () {
     var s = meta_('get', '/symbols/' + encodeURIComponent(sym) + '/specification') || {};
     return { contractSize: s.contractSize, minVolume: s.minVolume, maxVolume: s.maxVolume, volumeStep: s.volumeStep, digits: s.digits, tickSize: s.tickSize, currency: s.profitCurrency || s.currencyProfit, description: s.description };
-  });
+  })();
+  botSet_('gvspec', all); return all[sym];
 }
 /** many quotes in one call (dashboard): prices cached 20 s, daily candles 10 min; MetaApi requests run in parallel */
 function gvQuotes_(symbols) {
@@ -613,10 +620,12 @@ function gvQuotesRaw_(symbols) {
   var list = (symbols || []).slice(0, 30).map(function (c) { return { c: String(c).toUpperCase(), b: gvBroker_(c) }; }).filter(function (x) { return x.b; });
   var cache = CacheService.getScriptCache(), p = botP_(), host = 'https://mt-client-api-v1.' + metaRegion_() + '.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT');
   var hdr = { 'auth-token': p.getProperty('META_TOKEN') }, need = [], out = [];
-  list.forEach(function (x) { var h = cache.get('g:qp:' + x.b); if (h) { x.q = JSON.parse(h); } else { need.push(x); } });
+  var got = cache.getAll(list.map(function (x) { return 'g:qp:' + x.b; })), put = {};
+  list.forEach(function (x) { var h = got['g:qp:' + x.b]; if (h) { x.q = JSON.parse(h); } else { need.push(x); } });
   if (need.length) {
     var rs = UrlFetchApp.fetchAll(need.map(function (x) { return { url: host + '/symbols/' + encodeURIComponent(x.b) + '/current-price', headers: hdr, muteHttpExceptions: true }; }));
-    rs.forEach(function (r, i) { try { if (r.getResponseCode() < 300) { need[i].q = JSON.parse(r.getContentText()); cache.put('g:qp:' + need[i].b, JSON.stringify(need[i].q), 20); } } catch (e) { /* skip */ } });
+    rs.forEach(function (r, i) { try { if (r.getResponseCode() < 300) { need[i].q = JSON.parse(r.getContentText()); put['g:qp:' + need[i].b] = JSON.stringify(need[i].q); } } catch (e) { /* skip */ } });
+    try { cache.putAll(put, 20); } catch (e) { /* */ }
   }
   var D = gvMultiCandles_(list.map(function (x) { return { sym: x.b, tf: '1d', n: 2, ttl: 900 }; }));
   list.forEach(function (x, i) {
@@ -666,7 +675,8 @@ function gvCheckAlerts_() {
 function gvMultiCandles_(reqs) {
   var cache = CacheService.getScriptCache(), p = botP_(), out = new Array(reqs.length), need = [];
   var host = 'https://mt-market-data-client-api-v1.' + metaRegion_() + '.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT');
-  reqs.forEach(function (r, i) { var k = 'g:mc:' + r.sym + ':' + r.tf + ':' + r.n, h = cache.get(k); if (h) { try { out[i] = JSON.parse(h); return; } catch (e) { /* refetch */ } } need.push({ i: i, k: k, r: r }); });
+  var keys = reqs.map(function (r) { return 'g:mc:' + r.sym + ':' + r.tf + ':' + r.n; }), got = cache.getAll(keys);
+  reqs.forEach(function (r, i) { var k = keys[i], h = got[k]; if (h) { try { out[i] = JSON.parse(h); return; } catch (e) { /* refetch */ } } need.push({ i: i, k: k, r: r }); });
   if (need.length) {
     var rs = [];   /* MetaApi allows 5 parallel market-data requests per account */
     for (var c0 = 0; c0 < need.length; c0 += 5) {
