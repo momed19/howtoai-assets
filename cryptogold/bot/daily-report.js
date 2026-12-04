@@ -700,7 +700,10 @@ function gvTestPush_() {
 
 /** live bid/ask; if the broker has no current quote (market closed), the last M1 candle close with its time */
 function gvPrice_(sym) {
-  try { var q = meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); if (q && q.bid > 0) { return q; } } catch (e) { /* fall back */ }
+  var cache = CacheService.getScriptCache();
+  if (!cache.get('g:nolive:' + sym)) {   /* a symbol with no live quote is not asked again for 10 minutes (each miss costs ~10 s) */
+    try { var q = meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); if (q && q.bid > 0) { return q; } } catch (e) { cache.put('g:nolive:' + sym, '1', 600); }
+  }
   var c = gvMultiCandles_([{ sym: sym, tf: '1m', n: 2, ttl: 20 }])[0], l = c && c[c.length - 1];
   if (!l) { throw new Error('no price for ' + sym); }
   return { symbol: sym, bid: l.c, ask: l.c, time: new Date(l.t + 60000).toISOString(), fromCandle: true };
