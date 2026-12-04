@@ -554,7 +554,7 @@ function goldPost_(b) {
     var sym = b.symbol ? gvBroker_(b.symbol) : botSymbols_().gold; if (!sym) { return out_({ ok: false, error: 'symbol not available: ' + (b.symbol || 'gold') }); }
     var now = Date.now(), ck = sym + ':';
     if (b.gold === 'snap') {
-      var q = goldCache_('g:px:' + ck, 4, function () { return meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); });
+      var q = goldCache_('g:px:' + ck, 4, function () { return gvPrice_(sym); });
       var d = goldCache_('g:d1:' + ck, 60, function () { return metaCandles_(sym, '1d', 3); });
       var today = d[d.length - 1] || {}, prev = d[d.length - 2] || {}, spec = gvSpec_(sym);
       return out_({ ok: true, provider: 'Exness via MetaApi', symbol: sym, bid: q.bid, ask: q.ask, time: q.time, brokerTime: q.brokerTime, server: now,
@@ -611,24 +611,19 @@ function gvQuotes_(symbols) {
   return goldCache_(key, 15, function () { return gvQuotesRaw_(symbols); });
 }
 function gvQuotesRaw_(symbols) {
+  /* dashboard prices from candles (fast, never waits for a new tick): last M1 candle = price and its time, D1 = day open/high/low/previous close.
+     The bid/ask of the selected instrument still comes from the live quote in the snapshot. */
   var list = (symbols || []).slice(0, 30).map(function (c) { return { c: String(c).toUpperCase(), b: gvBroker_(c) }; }).filter(function (x) { return x.b; });
-  var cache = CacheService.getScriptCache(), p = botP_(), host = 'https://mt-client-api-v1.' + metaRegion_() + '.agiliumtrade.ai/users/current/accounts/' + p.getProperty('META_ACCOUNT');
-  var hdr = { 'auth-token': p.getProperty('META_TOKEN') }, need = [], out = [];
-  var got = cache.getAll(list.map(function (x) { return 'g:qp:' + x.b; })), put = {};
-  list.forEach(function (x) { var h = got['g:qp:' + x.b]; if (h) { x.q = JSON.parse(h); } else { need.push(x); } });
-  if (need.length) {
-    var rs = UrlFetchApp.fetchAll(need.map(function (x) { return { url: host + '/symbols/' + encodeURIComponent(x.b) + '/current-price', headers: hdr, muteHttpExceptions: true }; }));
-    rs.forEach(function (r, i) { try { if (r.getResponseCode() < 300) { need[i].q = JSON.parse(r.getContentText()); put['g:qp:' + need[i].b] = JSON.stringify(need[i].q); } } catch (e) { /* skip */ } });
-    try { cache.putAll(put, 20); } catch (e) { /* */ }
-  }
-  var D = gvMultiCandles_(list.map(function (x) { return { sym: x.b, tf: '1d', n: 2, ttl: 900 }; }));
+  var reqs = []; list.forEach(function (x) { reqs.push({ sym: x.b, tf: '1m', n: 2, ttl: 20 }, { sym: x.b, tf: '1d', n: 2, ttl: 900 }); });
+  var R = gvMultiCandles_(reqs), out = [];
   list.forEach(function (x, i) {
-    var d = D[i];
-    var today = d && d[d.length - 1], prev = d && d[d.length - 2];
-    out.push(x.q ? { symbol: x.c, broker: x.b, bid: x.q.bid, ask: x.q.ask, time: x.q.time, open: today && today.o, high: today && today.h, low: today && today.l, prevClose: prev && prev.c } : { symbol: x.c, broker: x.b, error: 'unavailable' });
+    var m = R[2 * i], d = R[2 * i + 1], last = m && m[m.length - 1], today = d && d[d.length - 1], prev = d && d[d.length - 2];
+    if (!last) { out.push({ symbol: x.c, broker: x.b, error: 'unavailable' }); return; }
+    out.push({ symbol: x.c, broker: x.b, bid: last.c, ask: last.c, last: last.c, time: new Date(last.t + 60000).toISOString(), open: today && today.o, high: today && Math.max(today.h, last.h), low: today && Math.min(today.l, last.l), prevClose: prev && prev.c, src: 'candles' });
   });
   return { ok: true, provider: 'Exness via MetaApi', server: Date.now(), quotes: out };
 }
+
 
 /* ---------- GOLD VISION PRO app: device registration and server-side price alerts (push via Expo) ---------- */
 function gvRegister_(b) {
@@ -690,7 +685,7 @@ function gvMultiCandles_(reqs) {
 function gvBundle_(b) {
   var sym = gvBroker_(b.symbol); if (!sym) { return { ok: false, error: 'symbol not available: ' + b.symbol }; }
   var tfs = (b.tfs || []).filter(function (x) { return GOLD_TTL_[x]; }).slice(0, 8), n = Math.min(Math.max(+b.n || 300, 50), 500);
-  var q = goldCache_('g:px:' + sym + ':', 4, function () { return meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); });
+  var q = goldCache_('g:px:' + sym + ':', 4, function () { return gvPrice_(sym); });
   var all = gvMultiCandles_(tfs.map(function (tf) { return { sym: sym, tf: tf, n: tf === '1w' ? 60 : n, ttl: GOLD_TTL_[tf] }; }).concat([{ sym: sym, tf: '1d', n: 3, ttl: 60 }]));
   var d = all[all.length - 1] || [], today = d[d.length - 1] || {}, prev = d[d.length - 2] || {}, c = {};
   tfs.forEach(function (tf, i) { c[tf] = (all[i] || []).map(function (x) { return [x.t, x.o, x.h, x.l, x.c]; }); });
@@ -701,4 +696,12 @@ function gvTestPush_() {
   if (!tokens.length) { return { ok: false, error: 'no device registered', devices: 0 }; }
   sendPush_(tokens.map(function (tk) { return { to: tk, title: '🔔 GOLD VISION PRO', body: 'Test notification: alerts are working.', sound: 'default', channelId: 'alerts', priority: 'high' }; }));
   return { ok: true, devices: tokens.length };
+}
+
+/** live bid/ask; if the broker has no current quote (market closed), the last M1 candle close with its time */
+function gvPrice_(sym) {
+  try { var q = meta_('get', '/symbols/' + encodeURIComponent(sym) + '/current-price'); if (q && q.bid > 0) { return q; } } catch (e) { /* fall back */ }
+  var c = gvMultiCandles_([{ sym: sym, tf: '1m', n: 2, ttl: 20 }])[0], l = c && c[c.length - 1];
+  if (!l) { throw new Error('no price for ' + sym); }
+  return { symbol: sym, bid: l.c, ask: l.c, time: new Date(l.t + 60000).toISOString(), fromCandle: true };
 }
