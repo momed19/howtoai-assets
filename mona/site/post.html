@@ -18,6 +18,7 @@ button{background:none;border:0;padding:0;cursor:pointer}
 /* header */
 .mb-head{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:blur(22px) saturate(1.5);backdrop-filter:blur(22px) saturate(1.5)}
 .mb-head .mb-shell{display:flex;align-items:center;gap:8px;min-height:66px}
+.mb-brandbox{flex:1;min-width:0}
 .mb-brand{display:flex;align-items:center;gap:11px;flex:1;min-width:0}
 .mb-brand b{display:block;font-weight:900;font-size:22px;line-height:1.25;white-space:nowrap}
 .mb-brand small{display:block;color:var(--mut);font-size:12px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -131,6 +132,8 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .mb-reels{position:fixed;inset:0 0 calc(var(--nav) + env(safe-area-inset-bottom));z-index:35;background:#000;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain}
 .mb-reel{position:relative;height:100%;scroll-snap-align:start;scroll-snap-stop:always;max-width:560px;margin:0 auto;background:#000 center/cover no-repeat;overflow:hidden}
 .mb-reel iframe,.mb-reel video{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover;background:#000}
+.mb-reel .snd{position:absolute;top:16px;inset-inline-end:14px;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:rgba(12,10,18,.55)}
+.mb-reel .bad{position:absolute;inset:0;margin:auto;height:fit-content;padding:0 40px;text-align:center}
 .mb-reel .cap{position:absolute;inset-inline:16px 78px;bottom:18px;text-shadow:0 1px 10px #000;pointer-events:none}
 .mb-reel .cap b{display:block;font-size:18px;line-height:1.55;margin-top:6px}
 .mb-reel .side{position:absolute;inset-inline-end:12px;bottom:24px;display:flex;flex-direction:column;gap:16px}
@@ -179,6 +182,8 @@ body{padding-bottom:30px;padding-inline-start:230px}
 <symbol id='i-ig' viewBox='0 0 24 24'><rect height='17' rx='5' width='17' x='3.500' y='3.500'/><circle cx='12' cy='12' r='4'/><path d='M17 7h.01'/></symbol>
 <symbol id='i-globe' viewBox='0 0 24 24'><circle cx='12' cy='12' r='9'/><path d='M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18'/></symbol>
 <symbol id='i-x' viewBox='0 0 24 24'><path d='M6 6l12 12M18 6L6 18'/></symbol>
+<symbol id='i-mute' viewBox='0 0 24 24'><path d='M4 9.5v5h3.5L12 19V5L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5'/></symbol>
+<symbol id='i-sound' viewBox='0 0 24 24'><path d='M4 9.500v5h3.500L12 19V5L7.500 9.500zM16 9a4.500 4.500 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11'/></symbol>
 <symbol id='i-down' viewBox='0 0 24 24'><path d='M12 4v11M7 11l5 5 5-5M5 20h14'/></symbol>
 <symbol id='i-read' viewBox='0 0 24 24'><path d='M6 3.500h12v17H6zM9 8h6M9 12h6M9 16h3'/></symbol>
 </svg>
@@ -220,7 +225,7 @@ body{padding-bottom:30px;padding-inline-start:230px}
 
 <div class='mb-by'>
 <span class='mb-av s'><img alt='' height='38' src='https://momed19.github.io/howtoai-assets/mona/avatar.png' width='38'/></span>
-<div><b>مولات البوز</b><time datetime='2026-12-22T19:16:30.533Z'>2026</time></div>
+<div><b>مولات البوز</b><time datetime='2026-12-22T23:38:17.593Z'>2026</time></div>
 <span class='mb-badge'>أخبار</span>
 <i class='lb' hidden='hidden'>عاجل</i>
 </div>
@@ -407,7 +412,7 @@ function reels(){var v=posts.filter(function(p){return p.type==='video';});
  if(!loaded||!v.length){view.innerHTML='<h1 class="mb-h">ريلز</h1>'+(loaded?'<div class="mb-empty"><b>مازال ما كاين حتى ريلز</b>الفيديوهات الجديدة غادي يبانو هنا</div>':wait());return;}
  var l=get('likes');view.innerHTML='<h1 class="mb-sr">ريلز</h1><div class="mb-reels" tabindex="0">'+v.map(function(p,i){return '<section class="mb-reel c-'+p.cat+'" data-i="'+i+'"'+bg(p.poster)+'><div class="pl"></div><div class="cap"><span class="mb-badge">'+esc(name(p.cat))+'</span><b>'+esc(p.title)+'</b></div><div class="side" data-id="'+esc(p.id)+'" data-t="'+esc(p.title)+'" data-u="'+esc(p.url)+'"><button type="button" class="lk'+(l[p.id]?' on':'')+'" aria-label="إعجاب">'+ico('heart')+'</button><button type="button" class="sh" aria-label="مشاركة">'+ico('send')+'</button><a href="'+esc(p.url)+'" aria-label="الخبر كامل">'+ico('read')+'</a></div></section>';}).join('')+'</div>';
  io=new IntersectionObserver(function(es){es.forEach(function(e){var p=v[+e.target.dataset.i],h=$('.pl',e.target);if(!e.isIntersecting){h.innerHTML='';return;}if(h.innerHTML){return;}
-  if(p.video){h.innerHTML='<video playsinline loop muted autoplay controls src="'+esc(p.video)+'"></video>';}
+  if(p.video){h.innerHTML='<video playsinline loop muted autoplay src="'+esc(p.video)+'"></video><button type="button" class="snd" aria-label="الصوت">'+ico('mute')+'</button>';var vd=$('video',h),sb=$('.snd',h);sb.onclick=vd.onclick=function(){vd.muted=!vd.muted;sb.innerHTML=ico(vd.muted?'mute':'sound');};vd.onerror=function(){h.innerHTML='<p class="bad">ما تحلش هاد الفيديو. حل الخبر الكامل من الزر اللي على الجنب.</p>';};}
   else{h.innerHTML='<iframe allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" title="'+esc(p.title)+'" src="'+esc(p.embed+(p.embed.indexOf('?')<0?'?':'&')+'autoplay=1&mute=1&playsinline=1')+'"></iframe>';}});},{root:$('.mb-reels',view),threshold:.6});
  $$('.mb-reel',view).forEach(function(x){io.observe(x);});}
 var VIEWS={reels:reels,explore:explore,saved:saved,me:me},last=null;
