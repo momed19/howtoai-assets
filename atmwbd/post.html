@@ -192,14 +192,10 @@ body{padding-bottom:30px;padding-inline-start:230px}
 
 <header class='mb-head'>
 <div class='mb-shell'>
-
-
-
+<div class='mb-brandbox'>
 <h1 class='mb-sr'>ATMWBD</h1>
 <a class='mb-brand' href='index.html'><span><svg class='mb-logo' xmlns='http://www.w3.org/2000/svg' viewBox='-12 -12 534 124' role='img' aria-label='ATMWBD'><defs><linearGradient id='mb-lg' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#8B3DFF'/><stop offset='.5' stop-color='#F0356B'/><stop offset='1' stop-color='#FF9F45'/></linearGradient></defs><g fill='none' stroke-width='17' stroke-linecap='round' stroke-linejoin='round'><g stroke='#FFFFFF'><path d='M0 100L34 0L68 100M15 68H53'/><path transform='translate(84)' d='M0 0H64M32 0V100'/><path transform='translate(354)' d='M0 0V100H32A26 26 0 0 0 32 47H0H27A23.500 23.500 0 0 0 27 0Z'/><path transform='translate(442)' d='M0 0V100H18A50 50 0 0 0 18 0Z'/></g><path transform='translate(170)' stroke='url(#mb-lg)' d='M0 100L22 0L44 58L66 0L88 100L110 42L132 100L154 0'/></g></svg><small>أخبار الترفيه والمشاهير والترند</small></span></a>
-
-
-
+</div>
 <div class='mb-lang notranslate' translate='no'>
 <button aria-expanded='false' aria-label='اللغة / Language' class='mb-ib' type='button'><svg aria-hidden='true' class='mb-i'><use href='#i-globe'></use></svg></button>
 <div class='mb-lang-menu' hidden='hidden'>
@@ -226,7 +222,7 @@ body{padding-bottom:30px;padding-inline-start:230px}
 
 <div class='mb-by'>
 <span class='mb-av s'><img alt='' height='38' src='https://momed19.github.io/howtoai-assets/atmwbd/icon-192.png' width='38'/></span>
-<div><b>ATMWBD</b><time datetime='2026-12-23T00:05:31.792Z'>2026</time></div>
+<div><b>ATMWBD</b><time datetime='2026-12-23T05:06:35.204Z'>2026</time></div>
 <span class='mb-badge'>أخبار</span>
 <i class='lb' hidden='hidden'>عاجل</i>
 </div>
@@ -251,14 +247,12 @@ body{padding-bottom:30px;padding-inline-start:230px}
 <a class='mb-btn w' data-ig='1' href='https://www.instagram.com/' rel='noopener' target='_blank'><svg aria-hidden='true' class='mb-i'><use href='#i-ig'></use></svg><span class='notranslate' data-ighandle='1' dir='ltr'>Instagram</span></a>
 </section>
 <footer class='mb-foot'>
-
-
-
-
-<ul><li><a href='#'>عاجل</a></li><li><a href='#'>مشاهير</a></li><li><a href='#'>دولي</a></li></ul>
-
-
-
+<ul>
+<li><a href='/search/label/مشاهير'>مشاهير</a></li>
+<li><a href='/search/label/ترفيه'>ترفيه</a></li>
+<li><a href='/search/label/رياضة'>رياضة</a></li>
+<li><a href='/search/label/دولي'>دولي</a></li>
+</ul>
 <span>© ATMWBD</span>
 </footer>
 </main>
@@ -330,7 +324,7 @@ function fromBlogger(json, now) {
 
 var d=document,root=d.documentElement,CFG_URL='https://momed19.github.io/howtoai-assets/mona/feed.json';
 var FEED=window.MB_FEED||'/feeds/posts/default?alt=json&max-results=100';
-var HOME=(d.body.getAttribute('data-home')||'/').replace(/\/?$/,'/');
+var HOME=(d.body.getAttribute('data-home')||'/').split('?')[0].replace(/\/?$/,'/');
 var cfg={page:{instagram:'moulatlbuzz_officiel'},ads:[]};
 var CATS=[['breaking','عاجل'],['celebs','مشاهير'],['tiktok','تيك توك'],['sport','رياضة'],['world','دولي'],['fun','ترفيه'],['art','فن']];
 var posts=[],stories=[],loaded=false,failed=false;
@@ -362,6 +356,15 @@ d.addEventListener('click',function(e){
 
 /* ---- server-rendered pages: colours, relative time, actions, ads ---- */
 function labelsOf(x){return $$('.lb',x).map(function(i){return i.textContent;});}
+/* Blogger normally prints the posts; if its Blog widget is missing, build the page from the feed instead */
+function by(p){return '<div class="mb-by"><span class="mb-av s"><img alt="" src="https://momed19.github.io/howtoai-assets/atmwbd/icon-192.png"></span><div><b class="notranslate">ATMWBD</b><time>'+esc(ago(p.time))+'</time></div><span class="mb-badge">'+esc(name(p.cat))+'</span></div>';}
+function card(p){var im=p.img||p.poster,v=p.type==='video'?' vid':'';return '<article class="mb-card c-'+p.cat+'" data-pid="'+esc(p.id)+'">'+by(p)+(im?'<a class="mb-art'+v+'" tabindex="-1" href="'+esc(p.url)+'"><img alt="" loading="lazy" src="'+esc(im)+'"></a><h2 class="t"><a href="'+esc(p.url)+'">'+esc(p.title)+'</a></h2>':'<a class="mb-art no'+v+'" href="'+esc(p.url)+'"><h2>'+esc(p.title)+'</h2></a>')+'<p class="mb-snip">'+esc(p.body.slice(0,150))+'</p>'+acts(p.id,p.title,p.url)+'</article>';}
+function fallback(raw){var kind=d.body.getAttribute('data-kind'),end=$('.mb-end'),l=d.body.getAttribute('data-search');if(kind==='error'||!end){return;}
+ if(kind==='item'){if($('.mb-article')){return;}var p=posts.filter(function(x){try{return decodeURI(new URL(x.url).pathname)===decodeURI(location.pathname);}catch(e){return false;}})[0];if(!p){return;}
+  end.insertAdjacentHTML('beforebegin','<article class="mb-article c-'+p.cat+'">'+by(p)+p.labels.map(function(x){return '<i class="lb" hidden>'+esc(x)+'</i>';}).join('')+'<h1>'+esc(p.title)+'</h1><div class="mb-body">'+raw[p.id]+'</div>'+acts(p.id,p.title,p.url)+'<section class="mb-rel" id="mb-rel" data-id="'+esc(p.id)+'"></section></article>');return;}
+ if($('.mb-card')){return;}var f=l?posts.filter(function(x){return x.labels.indexOf(l)>=0;}):posts,q=new URLSearchParams(location.search).get('q');
+ if(q){f=f.filter(function(x){return norm(x.title+' '+x.body).indexOf(norm(q))>=0;});}
+ end.insertAdjacentHTML('beforebegin',f.length?'<div class="mb-feed">'+f.slice(0,30).map(card).join('')+'</div>':'<div class="mb-empty"><b>مازال ما كاين حتى خبر هنا</b>الأخبار الجديدة غادي يبانو فهاد البلاصة</div>');ads();}
 function videos(){posts.forEach(function(p){if(p.type!=='video'){return;}var a=$('.mb-card[data-pid="'+p.id+'"] .mb-art');if(a){a.classList.add('vid');}});}
 function enhance(){
  $$('.mb-card,.mb-article').forEach(function(x){var c=catOf(labelsOf(x)),b=$('.mb-badge',x);x.classList.add('c-'+c);if(b){b.textContent=name(c);}});
@@ -439,7 +442,7 @@ if(curLang()!=='ar'){window.mbTr=function(){new google.translate.TranslateElemen
 /* ---- start ---- */
 enhance();applyCfg();route();
 fetch(CFG_URL).then(function(r){return r.json();}).then(function(j){if(j&&j.page){for(var k in j.page){cfg.page[k]=j.page[k];}cfg.ads=j.ads||[];applyCfg();ads();if(last==='me'){me();}}}).catch(function(){});
-fetch(FEED).then(function(r){if(!r.ok){throw 0;}return r.json();}).then(function(j){var f=fromBlogger(j);posts=f.posts;stories=f.stories;loaded=true;ring();videos();related();if(VIEWS[last]&&last!=='me'){VIEWS[last]();}}).catch(function(){failed=true;if(VIEWS[last]){VIEWS[last]();}});
+fetch(FEED).then(function(r){if(!r.ok){throw 0;}return r.json();}).then(function(j){var f=fromBlogger(j);posts=f.posts;stories=f.stories;loaded=true;var raw={};(j.feed.entry||[]).forEach(function(e){raw[String(e.id.$t).split('post-').pop()]=(e.content&&e.content.$t)||'';});ring();fallback(raw);videos();related();if(VIEWS[last]&&last!=='me'){VIEWS[last]();}}).catch(function(){failed=true;if(VIEWS[last]){VIEWS[last]();}});
 })();
 
 //]]></script>
