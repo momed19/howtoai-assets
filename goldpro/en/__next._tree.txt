@@ -1,0 +1,6 @@
+:HL["/howtoai-assets/goldpro/gpnext/static/chunks/1vchnm039rt0_.css","style"]
+:HL["/howtoai-assets/goldpro/gpnext/static/media/06265ba6950e841c-s.p.1rne3a59172go.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/howtoai-assets/goldpro/gpnext/static/media/ae8a6189deba2b59-s.p.29a202atpp3ye.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+2:[["children",{"s":"__PAGE__","h":160}]]
+1:[["children",{"s":{"n":"lang","t":"d","k":"en","s":[]},"h":131184,"c":"$Q2"}]]
+0:{"b":"DunuRh-MFZtQtnIMmbfXL","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
