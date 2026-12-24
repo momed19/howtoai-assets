@@ -9,4 +9,4 @@
 :HL["/howtoai-assets/goldpro/gpnext/static/media/941d061a2bd9e7fe-s.p.3ik2qu-u9tgho.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":{"n":"lang","t":"d","k":"en","s":[]},"h":131184,"c":"$Q2"}]]
-0:{"b":"ZRSc03DOKr-b67NRexbe3","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
+0:{"b":"RnZekDVbe3zNqNTfDYeoV","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
